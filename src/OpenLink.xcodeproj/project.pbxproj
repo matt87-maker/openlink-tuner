@@ -41,6 +41,7 @@
 		922A436E7518D66DF1B09784 /* LogTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF6A9504D21E7B6FE6943B95 /* LogTable.swift */; };
 		9832D97E45351CCF0DC2AA8A /* PhoneLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE34DA03DFF052F78BDB7B23 /* PhoneLink.swift */; };
 		A21F2D58C0FDE849E61FABF5 /* TuneFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B5C08821B419CCF3BAD3463 /* TuneFile.swift */; };
+		ACC41F32399F4A21ACA8AD4E /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F8EDF746247E561AF921952 /* Workspace.swift */; };
 		ACDA4A74DA4F717D71B87A9E /* catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = 770C3E01C4E1638712528DC6 /* catalog.json */; };
 		B3BB98B5BE96936CFE4B272C /* Course.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3797FCE62035B87B950FC3D3 /* Course.swift */; };
 		B825D687B3693B3D2A6BBF45 /* LinkWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22FAC22312B770B0CE065D55 /* LinkWire.swift */; };
@@ -51,6 +52,7 @@
 		CEF000E554DA8C7882087938 /* EcuManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEEC31586564EE3D25B50EE2 /* EcuManager.swift */; };
 		D1F8CCF82D4A41801E60FF67 /* Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EEAAF9B337113C51E83D582 /* Catalog.swift */; };
 		D2987E55F0E27D09D23074C9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 814A12B83355F1F8E4E68843 /* Assets.xcassets */; };
+		D3EB7D12748A67F6C7D72082 /* TuneVersions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AC6B79156AEBDD8E1CB3087 /* TuneVersions.swift */; };
 		D4ED84CC42460C200CD8D696 /* UsbWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = F66E085C5B6CD2CB9BB7C0F5 /* UsbWatcher.swift */; };
 		DC1D640DE388BC8560537233 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D6365E1F52635728636DDE0A /* SystemConfiguration.framework */; };
 		DF597F400FED2DBD267E93C0 /* TuneExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65DB865FAC2623645AC6A547 /* TuneExport.swift */; };
@@ -58,6 +60,7 @@
 		EC3F7ABC258B63B19AC46539 /* ChatGPTPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB04A009AF661DAF4EEF5968 /* ChatGPTPlan.swift */; };
 		EEEE4765E5AFB1022BE30FA3 /* CopilotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E8820F06E9812F13988A879 /* CopilotView.swift */; };
 		F07F7E4C3ECDEFF3170D2AB5 /* Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EEAAF9B337113C51E83D582 /* Catalog.swift */; };
+		F548A726C018D6BF964D6A1C /* Surface3D.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EC260991234338880F987DC /* Surface3D.swift */; };
 		F9C9BB6110C7D6CC33AA756E /* LinkECU.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5975F52B4E987575C62CDF5F /* LinkECU.swift */; };
 /* End PBXBuildFile section */
 
@@ -74,6 +77,7 @@
 /* Begin PBXFileReference section */
 		06962B4A559DFEC107B93B84 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		074F15DD60EED69E6A492258 /* TuneAxes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneAxes.swift; sourceTree = "<group>"; };
+		0AC6B79156AEBDD8E1CB3087 /* TuneVersions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneVersions.swift; sourceTree = "<group>"; };
 		0D1BAF7E8E8399225F6D8A53 /* LogStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogStore.swift; sourceTree = "<group>"; };
 		14DCDD1D8CBD03AE44D50ED7 /* OpenLink Mobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "OpenLink Mobile.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		1EEAAF9B337113C51E83D582 /* Catalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Catalog.swift; sourceTree = "<group>"; };
@@ -92,6 +96,7 @@
 		6B07F3DD562A56EC2B0CC4AE /* CopilotClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopilotClient.swift; sourceTree = "<group>"; };
 		6C545050B6B3164A1424A8C5 /* CourseLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseLab.swift; sourceTree = "<group>"; };
 		6F7DA98D7D40A46F8D0D7836 /* Charts.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Charts.framework; path = System/Library/Frameworks/Charts.framework; sourceTree = SDKROOT; };
+		6F8EDF746247E561AF921952 /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
 		729A39F11882E236EFB816D3 /* TuneDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneDiff.swift; sourceTree = "<group>"; };
 		7421CDF13623311671BA7295 /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
 		770C3E01C4E1638712528DC6 /* catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = catalog.json; sourceTree = "<group>"; };
@@ -103,6 +108,7 @@
 		8B5C08821B419CCF3BAD3463 /* TuneFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneFile.swift; sourceTree = "<group>"; };
 		8D62C1AB1E1A97346B0BAFEC /* libOpenLinkKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libOpenLinkKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		9B63D6AC9EC9F84B709975EE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		9EC260991234338880F987DC /* Surface3D.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Surface3D.swift; sourceTree = "<group>"; };
 		B02BC2B142973E77EBC2A7A2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		BB04A009AF661DAF4EEF5968 /* ChatGPTPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatGPTPlan.swift; sourceTree = "<group>"; };
 		C8F37A9F1DD769C2D89A7073 /* openlink */ = {isa = PBXFileReference; includeInIndex = 0; path = openlink; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -196,8 +202,11 @@
 				559BFEB1A32BDDE37CBE07ED /* CourseReader.swift */,
 				9B63D6AC9EC9F84B709975EE /* Info.plist */,
 				855CB9FC81E6552A4B2DF637 /* OpenLinkTunerApp.swift */,
+				9EC260991234338880F987DC /* Surface3D.swift */,
 				E054763C3E29E7EE6C9C1230 /* TableEditor.swift */,
 				6092875411546DD044767417 /* TuneCopilot.swift */,
+				0AC6B79156AEBDD8E1CB3087 /* TuneVersions.swift */,
+				6F8EDF746247E561AF921952 /* Workspace.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -529,6 +538,7 @@
 				1A220B49A4A62C83358EAB62 /* OpenLinkTunerApp.swift in Sources */,
 				9832D97E45351CCF0DC2AA8A /* PhoneLink.swift in Sources */,
 				350EBE07DD75C5EE1CE191E6 /* PhoneServer.swift in Sources */,
+				F548A726C018D6BF964D6A1C /* Surface3D.swift in Sources */,
 				4844096503985E1D96E56ED9 /* TableEditor.swift in Sources */,
 				6F74288E66F30D76594D05F7 /* TuneAxes.swift in Sources */,
 				2CE5EF7DB4B7D7EEE11B569B /* TuneCopilot.swift in Sources */,
@@ -536,7 +546,9 @@
 				43E9F985FB66C2C99B7FD63A /* TuneDiff.swift in Sources */,
 				130D0A3CE1F8530940A3B44F /* TuneExport.swift in Sources */,
 				7592FB31DE587B73AD283680 /* TuneFile.swift in Sources */,
+				D3EB7D12748A67F6C7D72082 /* TuneVersions.swift in Sources */,
 				D4ED84CC42460C200CD8D696 /* UsbWatcher.swift in Sources */,
+				ACC41F32399F4A21ACA8AD4E /* Workspace.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -24,9 +24,10 @@ struct TableEditor: View {
     @FocusState private var gridFocused: Bool
     @EnvironmentObject private var live: LiveEngine
     @State private var tunable: (fuel: Bool, ign: Bool) = (false, false)
+    @State private var helperOp: String?          // boost_correct / warmup_correct / accel_correct
     @State private var analysing = false
 
-    private let cw: CGFloat = 68, ch: CGFloat = 30, hw: CGFloat = 84, hh: CGFloat = 34
+    private let cw: CGFloat = 54, ch: CGFloat = 22, hw: CGFloat = 70, hh: CGFloat = 26
 
     // MARK: data
 
@@ -75,6 +76,10 @@ struct TableEditor: View {
             if let t = model.tune {
                 let tables = LogAnalysis.tables(t, model.catalog)
                 tunable = (tables.fuel.contains { $0.id == id }, tables.ign.contains { $0.id == id })
+                let helpers = LogAnalysis.helperTables(t, model.catalog)
+                helperOp = helpers.boost.contains { $0.id == id } ? "boost_correct"
+                    : helpers.warmup.contains { $0.id == id } ? "warmup_correct"
+                    : helpers.accel.contains { $0.id == id } ? "accel_correct" : nil
             }
             stepText = TuneExport.num(model.step(id))
             gridFocused = true
@@ -110,7 +115,7 @@ struct TableEditor: View {
                     Button("Copy selection from compared") { model.takeFromCompare(id, cells: selected) }
                         .disabled(b == nil)
                 }
-                if tunable.fuel || tunable.ign { autoTuneControls }
+                if tunable.fuel || tunable.ign || helperOp != nil { autoTuneControls }
                 Spacer(minLength: 0)
                 if hasHiddenCells || showUnused {
                     Toggle("Show unused cells", isOn: $showUnused).toggleStyle(.checkbox)
@@ -163,6 +168,7 @@ struct TableEditor: View {
                     }
                 }
                 selectionOutline
+                liveCellOutline
             }
             .contentShape(Rectangle())
             .gesture(dragSelect)
@@ -170,9 +176,9 @@ struct TableEditor: View {
             .padding(1)
         }
         .frame(minHeight: 200, maxHeight: .infinity)
-        .background(Color(nsColor: .textBackgroundColor).opacity(0.35))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(gridFocused ? Color.accentColor.opacity(0.6) : .secondary.opacity(0.25)))
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(gridFocused ? Color.accentColor.opacity(0.6) : .secondary.opacity(0.25)))
         .focusable()
         .focusEffectDisabled()
         .focused($gridFocused)
@@ -204,7 +210,7 @@ struct TableEditor: View {
         let txt = axes.x.map { c < $0.values.count ? TuneExport.num($0.values[c]) : "" } ?? "\(c + 1)"
         let hot = c >= rect.c0 && c <= rect.c1
         return Text(txt)
-            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
             .frame(width: cw, height: hh)
             .background(hot ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.18))
             .overlay(Rectangle().stroke(Color.black.opacity(0.25), lineWidth: 0.5))
@@ -215,7 +221,7 @@ struct TableEditor: View {
         let txt = axes.y.map { r < $0.values.count ? TuneExport.num($0.values[r]) : "" } ?? "\(r + 1)"
         let hot = r >= rect.r0 && r <= rect.r1
         return Text(txt)
-            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
             .frame(width: hw, height: ch, alignment: .trailing)
             .padding(.trailing, 0)
             .background(hot ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.18))
@@ -234,7 +240,8 @@ struct TableEditor: View {
         }()
         let unused = r >= (axes.y?.active ?? Int.max) || c >= (axes.x?.active ?? Int.max)
         Text(text)
-            .font(.system(size: 14, design: .monospaced))
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(mode == .delta || v == nil ? Color.primary : Color.black)
             .frame(width: cw, height: ch)
             .background(cellColor(v, rng))
             .overlay(isSelected(r, c) ? Color.accentColor.opacity(buffer != nil && isCursor ? 0.45 : 0.28) : Color.clear)
@@ -246,11 +253,15 @@ struct TableEditor: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if let k = correction(r, c) {
-                    Text(CopilotPlan.signed(k.percent) + "%")
+                    Text(CopilotPlan.signed(k.percent) + (helperOp == "boost_correct" ? "DC" : "%"))
                         .font(.system(size: 9, weight: .bold).monospacedDigit())
                         .foregroundStyle(k.percent >= 0 ? Color.orange : Color.blue)
                         .padding(.horizontal, 2).background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 2))
-                        .help(String(format: "Logged λ %.3f vs target %.3f%@ · %d samples", k.measured, k.target, abs(k.trim) > 0.05 ? String(format: ", closed-loop trim %+.1f%%", k.trim) : "", Int(k.weight.rounded())))
+                        .help(tunable.fuel
+                              ? String(format: "Logged λ %.3f vs target %.3f%@ · %d samples", k.measured, k.target, abs(k.trim) > 0.05 ? String(format: ", closed-loop trim %+.1f%%", k.trim) : "", Int(k.weight.rounded()))
+                              : helperOp == "boost_correct" ? String(format: "Boost %.1f kPa off target · %d samples", k.target, Int(k.weight.rounded()))
+                              : helperOp == "accel_correct" ? "\(Int(k.weight)) tip-in\(k.weight == 1 ? "" : "s") off target at this RPM"
+                              : String(format: "%d cold samples", Int(k.weight.rounded())))
                 } else if let k = knockCell(r, c) {
                     Text("K\(k.events)")
                         .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
@@ -271,8 +282,24 @@ struct TableEditor: View {
     /// The analysis still describes this table (it hasn't been corrected or edited since).
     private var analysisCurrent: Bool { model.autoTuneBase[id] == nil || model.autoTuneBase[id] == p?.rows }
 
+    /// The correction map shown on this table: fuel, or a boost / warm-up / accel helper map.
+    private var overlayMap: [[Int]: LogAnalysis.Correction]? {
+        guard analysisCurrent, let a = model.autoTune else { return nil }
+        if tunable.fuel { return a.corrections[id] }
+        switch helperOp {
+        case "boost_correct": return a.boostDuty[id]
+        case "warmup_correct": return a.warmup[id]
+        case "accel_correct": return a.accel[id]
+        default: return nil
+        }
+    }
+
+    private var correctOp: String? { tunable.fuel ? "lambda_correct" : helperOp }
+
     private func correction(_ r: Int, _ c: Int) -> LogAnalysis.Correction? {
-        guard mode == .values, analysisCurrent, let k = model.autoTune?.corrections[id]?[[r, c]], abs(k.percent) >= 0.5 else { return nil }
+        guard mode == .values, let m = overlayMap, let k = m[[r, c]] ?? (helperOp == "accel_correct" ? m[[0, c]] : nil),
+              abs(k.percent) >= (helperOp == "boost_correct" ? 0.1 : 0.5) else { return nil }
+        if helperOp == "accel_correct" && value(r, c) == 0 { return nil }   // a % change does nothing to 0
         return k
     }
 
@@ -283,8 +310,8 @@ struct TableEditor: View {
 
     /// Cells the Correct button would change (rounded to the table's precision).
     private var correctableCells: Int {
-        guard analysisCurrent, let tune = model.tune, model.autoTune?.corrections[id] != nil else { return 0 }
-        return CopilotPlanner(tune: tune, catalog: model.catalog, analysis: model.autoTune).plan(CopilotChange(id: id, op: "lambda_correct")).edits.count
+        guard let op = correctOp, overlayMap != nil, let tune = model.tune else { return 0 }
+        return CopilotPlanner(tune: tune, catalog: model.catalog, analysis: model.autoTune).plan(CopilotChange(id: id, op: op)).edits.count
     }
 
     private var autoTuneControls: some View {
@@ -302,17 +329,22 @@ struct TableEditor: View {
                         ForEach(recent) { info in Button(info.id) { analyse([live.logs.folder.appendingPathComponent(info.id)]) } }
                     }
                 }
+                Divider()
+                Toggle("Live Auto-tune While Driving", isOn: $live.liveTune)
+                    .disabled(!live.connected && !live.liveTune)
                 if model.autoTune != nil {
                     Divider()
                     Button("Clear Log Analysis") { model.autoTune = nil; model.autoTuneLogs = []; model.autoTuneBase = [:] }
                 }
             } label: {
-                if analysing { ProgressView().controlSize(.mini) } else { Label("Auto-tune", systemImage: "wand.and.stars") }
+                if analysing { ProgressView().controlSize(.mini) }
+                else if live.liveTune { Label("Live · \(model.autoTuneLogs.first.map { $0.replacingOccurrences(of: "Live session ", with: "") } ?? "starting")", systemImage: "dot.radiowaves.left.and.right") }
+                else { Label("Auto-tune", systemImage: "wand.and.stars") }
             }
             .fixedSize()
             .help(model.autoTuneLogs.isEmpty ? "Correct this table from data logs" : "Analysed: " + model.autoTuneLogs.joined(separator: ", "))
-            if tunable.fuel, case let n = correctableCells, n > 0 {
-                Button(selected.count > 1 ? "Correct selection" : "Correct \(n) cells") { applyAutoTune(op: "lambda_correct", value: nil) }
+            if let op = correctOp, case let n = correctableCells, n > 0 {
+                Button(selected.count > 1 ? "Correct selection" : "Correct \(n) cells") { applyAutoTune(op: op, value: nil) }
                     .buttonStyle(.borderedProminent)
                     .help("Apply the logged lambda corrections (max ±15 % per pass). Undo with ⌘Z.")
             }
@@ -339,11 +371,12 @@ struct TableEditor: View {
                 let analysis = LogAnalysis(logs: logs, tune: tune, catalog: model.catalog)
                 model.autoTune = analysis
                 model.autoTuneLogs = logs.map(\.name)
-                model.autoTuneBase = Dictionary(uniqueKeysWithValues: (analysis.corrections.keys.map { $0 } + analysis.knock.keys.map { $0 })
-                    .compactMap { k in tune.parameter(k).map { (k, $0.rows) } })
+                model.autoTuneBase = Dictionary(uniqueKeysWithValues: analysis.tableIDs.compactMap { k in tune.parameter(k).map { (k, $0.rows) } })
                 let cells = analysis.corrections[id]?.count ?? 0, knock = analysis.knock[id]?.count ?? 0
+                let helper = helperOp == "boost_correct" ? analysis.boostDuty[id]?.count : helperOp == "warmup_correct" ? analysis.warmup[id]?.count : helperOp == "accel_correct" ? analysis.accel[id]?.count : nil
                 model.flash(tunable.fuel ? (cells > 0 ? "Auto-tune: \(cells) cells have enough data" : "No usable warm, steady lambda data for this table")
-                                         : (knock > 0 ? "Knock logged in \(knock) cells" : "No knock in these logs"))
+                            : tunable.ign ? (knock > 0 ? "Knock logged in \(knock) cells" : "No knock in these logs")
+                            : (helper ?? 0) > 0 ? "Corrections for \(helper!) cells" : "No usable data for this table in these logs")
             } catch { model.error = error.localizedDescription }
         }
     }
@@ -359,6 +392,37 @@ struct TableEditor: View {
         if let problem = plan.problem { model.flash(problem); return }
         model.apply(id, plan.edits.map { (.cell($0.row, $0.col), $0.new) },
                     label: (op == "knock_retard" ? "Pulled timing in " : "Corrected ") + "\(plan.edits.count) cells · ⌘Z to undo")
+        model.saveVersion(note: (op == "knock_retard" ? "Pulled timing where it knocked" : "Auto-tune") + " · \(model.name(id)), \(plan.edits.count) cells")
+    }
+
+    /// The cell the engine is in right now, from live ECU data.
+    private var liveCell: CellRef? {
+        guard live.connected, let x = axes.x, let y = axes.y else { return nil }
+        let v = live.latest
+        func input(_ a: TableAxis) -> Double? {
+            let s = (a.source + a.unit).lowercased()
+            if s.contains("gauge") || s.contains("mgp") { return v[1091] ?? v[1001].map { $0 - (v[1051] ?? 101.3) } }
+            if s.contains("speed") || s.contains("rpm") { return v[1000] }
+            if s.contains("map") || s.contains("absolute") { return v[1001] }
+            if s.contains("throttle") || s.contains("tp") { return v[1078] }
+            if s.contains("coolant") || s.contains("ect") { return v[1004] }
+            if s.contains("air temp") || s.contains("iat") { return v[1011] }
+            return nil
+        }
+        guard let xv = input(x), let yv = input(y) else { return nil }
+        let c = CopilotPlanner.nearest(x, count: min(nc, x.values.count), xv), r = CopilotPlanner.nearest(y, count: min(nr, y.values.count), yv)
+        return CellRef(r: r, c: c)
+    }
+
+    @ViewBuilder private var liveCellOutline: some View {
+        if let cell = liveCell {
+            RoundedRectangle(cornerRadius: 3)
+                .stroke(Color.yellow, lineWidth: 2.5)
+                .frame(width: cw, height: ch)
+                .offset(x: hw + CGFloat(cell.c) * cw, y: hh + CGFloat(cell.r) * ch)
+                .allowsHitTesting(false)
+                .animation(.easeOut(duration: 0.15), value: cell)
+        }
     }
 
     private var selectionOutline: some View {
@@ -379,7 +443,7 @@ struct TableEditor: View {
         }
         guard rng.hi > rng.lo else { return Color.green.opacity(0.18) }
         let t = (v - rng.lo) / (rng.hi - rng.lo)
-        return Color(hue: 0.66 * (1 - t), saturation: 0.7, brightness: 0.85).opacity(0.5)
+        return Color(nsColor: heatColor(t))
     }
 
     // MARK: selection gestures
@@ -642,8 +706,8 @@ struct TableEditor: View {
         .chartLegend(nr > 1 ? .visible : .hidden)
         .frame(minHeight: 260, maxHeight: .infinity)
         .padding(8)
-        .background(Color(nsColor: .textBackgroundColor).opacity(0.35))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
 

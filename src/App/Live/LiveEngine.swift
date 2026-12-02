@@ -45,7 +45,68 @@ final class LiveEngine: ObservableObject {
         .init(id: 1012, name: "Oil Pressure", unit: "kPa", min: 0, max: 800, warn: nil),
         .init(id: 1014, name: "Oil Temp", unit: "°C", min: 0, max: 150, warn: 125),
         .init(id: 1013, name: "Fuel Pressure", unit: "kPa", min: 0, max: 600, warn: nil),
+        // Recorded for auto-tune, boost and idle analysis; not shown as gauges.
+        .init(id: 1091, name: "MGP", unit: "kPa", min: -100, max: 200, warn: nil),
+        .init(id: 1051, name: "Baro", unit: "kPa", min: 60, max: 110, warn: nil),
+        .init(id: 2936, name: "Lambda Target", unit: "λ", min: 0.6, max: 1.4, warn: nil),
+        .init(id: 2392, name: "Closed Loop Lambda Fuel Corr", unit: "%", min: -25, max: 25, warn: nil),
+        .init(id: 1669, name: "Closed Loop Lambda Long Term Fuel Corr", unit: "%", min: -25, max: 25, warn: nil),
+        .init(id: 1099, name: "Knock Count Global", unit: "", min: 0, max: 1000, warn: nil),
+        .init(id: 1094, name: "Knock Level Global", unit: "", min: 0, max: 1000, warn: nil),
+        .init(id: 1317, name: "Boost Target", unit: "kPa", min: 0, max: 300, warn: nil),
+        .init(id: 1316, name: "Wastegate Duty", unit: "%", min: 0, max: 100, warn: nil),
+        .init(id: 3008, name: "Warmup Enrichment", unit: "%", min: 0, max: 200, warn: nil),
+        .init(id: 3038, name: "Accel Fuel", unit: "ms", min: 0, max: 20, warn: nil),
+        .init(id: 1305, name: "Idle Target", unit: "RPM", min: 0, max: 3000, warn: nil),
+        .init(id: 1306, name: "Idle Position", unit: "%", min: 0, max: 100, warn: nil),
     ]
+
+    /// Channels recorded but not shown as gauges (here or on the iPhone).
+    static let logOnlyIDs: Set<Int> = [1091, 1051, 2936, 2392, 1669, 1099, 1094, 1317, 1316, 3008, 3038, 1305, 1306]
+    /// Slow-changing channels, read every fifth cycle so the fast ones keep a high sample rate.
+    static let slowIDs: Set<Int> = [1004, 1011, 1081, 1014, 1051, 3008, 1669, 1305]
+    var dashboard: [PhoneLink.Channel] { channels.filter { !Self.logOnlyIDs.contains($0.id) } }
+
+    // MARK: live auto-tune
+
+    /// While on, every frame is kept and analysed every two seconds; the result drives the table overlay.
+    @Published var liveTune = false { didSet { if liveTune != oldValue { liveTuneChanged() } } }
+    @Published private(set) var liveTuneSamples = 0
+    private var tuneTime: [Double] = []
+    private var tuneData: [[Double?]] = []
+    private var tuneStart: Date?
+    private var lastTuneRun = Date.distantPast
+    private var tuneRunning = false
+
+    private func liveTuneChanged() {
+        tuneTime = []; tuneData = Array(repeating: [], count: channels.count); tuneStart = liveTune ? Date() : nil
+        liveTuneSamples = 0
+        if !liveTune, app?.autoTuneLogs.first?.hasPrefix("Live") == true { app?.autoTuneLogs = ["Live session (stopped)"] }
+    }
+
+    private func liveTuneIngest(_ values: [Int: Double], at now: Date) {
+        guard liveTune, let start = tuneStart else { return }
+        if tuneData.count != channels.count { tuneData = Array(repeating: [], count: channels.count) }
+        tuneTime.append(now.timeIntervalSince(start))
+        for (i, c) in channels.enumerated() { tuneData[i].append(values[c.id]) }
+        if tuneTime.count > 72_000 { tuneTime.removeFirst(12_000); for i in tuneData.indices { tuneData[i].removeFirst(12_000) } }
+        liveTuneSamples = tuneTime.count
+        guard !tuneRunning, now.timeIntervalSince(lastTuneRun) > 2, let app, let tune = app.tune else { return }
+        tuneRunning = true; lastTuneRun = now
+        let log = LogTable(columns: channels.map(LogStore.header), time: tuneTime, data: tuneData)
+        let catalog = app.catalog
+        Task.detached(priority: .utility) { [weak self] in
+            let analysis = LogAnalysis(logs: [("Live session", log)], tune: tune, catalog: catalog)
+            await MainActor.run {
+                guard let self else { return }
+                self.tuneRunning = false
+                guard self.liveTune, let app = self.app, app.tune === tune else { return }
+                app.autoTune = analysis
+                app.autoTuneLogs = ["Live session (\(Int(log.time.last ?? 0)) s)"]
+                app.autoTuneBase = Dictionary(uniqueKeysWithValues: analysis.tableIDs.compactMap { k in tune.parameter(k).map { (k, $0.rows) } })
+            }
+        }
+    }
 
     // MARK: control
 
@@ -87,7 +148,8 @@ final class LiveEngine: ObservableObject {
         rate = Double(frameTimes.count)
         let frame = PhoneLink.Frame(t: now.timeIntervalSince1970, values: channels.map { values[$0.id] })
         if recording { logs.append(frame) }
-        onFrame?(frame)
+        liveTuneIngest(values, at: now)
+        onFrame?(PhoneLink.Frame(t: frame.t, values: dashboard.map { values[$0.id] }))
     }
 
     // MARK: recording
@@ -192,17 +254,34 @@ final class LiveEngine: ObservableObject {
                 setState(true, "Connected (read-only)")
 
                 var emptyCycles = 0
+                var cycle = 0
+                var slowValues: [Int: Double] = [:]
+                var misses: [Int: Int] = [:]          // consecutive failed reads per channel
+                var unsupported = Set<Int>()           // channels this ECU doesn't answer; retried now and then
                 while alive() {
                     let cycleStart = Date()
                     var vals: [Int: Double] = [:]
                     var failsInRow = 0
+                    cycle += 1
+                    if cycle % 500 == 0 { unsupported = [] }
                     for c in chans where alive() && failsInRow < 4 {
+                        if unsupported.contains(c.id) { continue }
+                        if Self.slowIDs.contains(c.id) && cycle % 5 != 1 {
+                            if let v = slowValues[c.id] { vals[c.id] = v }
+                            continue
+                        }
                         do {
                             let rec = try ecu.read(c.id, timeout: 0.25)
-                            if let v = rec.values.first { vals[c.id] = v }  // display units, as sent
-                            failsInRow = 0
+                            if let v = rec.values.first {                   // display units, as sent
+                                vals[c.id] = v
+                                if Self.slowIDs.contains(c.id) { slowValues[c.id] = v }
+                            }
+                            failsInRow = 0; misses[c.id] = 0
                         } catch {
                             failsInRow += 1
+                            misses[c.id, default: 0] += 1
+                            // A channel that keeps failing while others answer isn't supported by this ECU.
+                            if misses[c.id]! >= 3 && !vals.isEmpty { unsupported.insert(c.id); failsInRow = 0 }
                         }
                     }
                     if vals.isEmpty { emptyCycles += 1 } else {

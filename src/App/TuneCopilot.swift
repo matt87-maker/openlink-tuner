@@ -238,6 +238,21 @@ struct CopilotPlanner {
                 } }
             }
             for (k, a) in amount where rows.contains(k[0]) && cols.contains(k[1]) { targets[k] = p.rows[k[0]][k[1]] - a }
+        case "boost_correct", "warmup_correct", "accel_correct":
+            let source = op == "boost_correct" ? analysis?.boostDuty[c.id] : op == "warmup_correct" ? analysis?.warmup[c.id] : analysis?.accel[c.id]
+            guard let map = source, !map.isEmpty else {
+                return fail("No usable \(op == "boost_correct" ? "boost" : op == "warmup_correct" ? "cold-start" : "tip-in") data for \(name) in the attached logs.")
+            }
+            for r in rows { for col in cols {
+                let old = p.rows[r][col]
+                switch op {
+                case "boost_correct": if let k = map[[r, col]] { targets[[r, col]] = old + k.percent }
+                case "warmup_correct":
+                    // Enrichment never goes below zero: a cold engine doesn't need less fuel than a warm one.
+                    if let k = map[[r, col]] ?? (nRows == 1 ? map[[0, col]] : nil) { targets[[r, col]] = max(min(old, 0), (100 + old) * (1 + k.percent / 100) - 100) }
+                default: if let k = map[[0, col]] { targets[[r, col]] = old * (1 + k.percent / 100) }
+                }
+            } }
         case "smooth":
             let k = max(0, min(1, c.value ?? 0.5))
             for r in rows { for col in cols {
@@ -269,7 +284,7 @@ struct CopilotPlanner {
         let region = [span(ax.x, touchedCols, nCols), span(ax.y, touchedRows, nRows)].compactMap { $0 }.joined(separator: " × ")
         var plan = CopilotPlan(parameterID: c.id, name: name, unit: unit, isScalar: false, rows: nRows, cols: nCols,
                                edits: edits, why: c.why ?? "", region: region.isEmpty ? (edits.isEmpty ? "" : "whole table") : region)
-        plan.percentStyle = ["percent", "scale", "multiply", "lambda_correct", "autotune"].contains(op)
+        plan.percentStyle = ["percent", "scale", "multiply", "lambda_correct", "autotune", "accel_correct"].contains(op)
         if edits.isEmpty { plan.problem = "No cells in \(name) would change." }
         if clamped { plan.note = "Some values were limited to the allowed range \(TuneExport.num(low ?? 0))–\(TuneExport.num(high ?? 0)) \(unit)." }
         return plan
@@ -318,9 +333,18 @@ struct LogAnalysis {
     /// Ignition table DataId → [row, col] → knock events.
     var knock: [Int: [[Int]: KnockCell]] = [:]
     var warnings: [String] = []
+    /// Boost duty table DataId → [row, col] → suggested duty change in %DC points.
+    var boostDuty: [Int: [[Int]: Correction]] = [:]
+    /// Warm-up enrichment table DataId → [row, col] → suggested % change in total fuel while cold.
+    var warmup: [Int: [[Int]: Correction]] = [:]
+    /// Accel enrichment table DataId → [0, col] → suggested % change for that RPM column.
+    var accel: [Int: [[Int]: Correction]] = [:]
+    /// Every table this analysis has something to say about.
+    var tableIDs: Set<Int> { Set(corrections.keys).union(knock.keys).union(boostDuty.keys).union(warmup.keys).union(accel.keys) }
     var digest = ""
 
-    enum Kind { case rpm, map, mgp, baro, tps, lambda, afr, target, targetAFR, clTrim, clLTT, ect, iat,
+    enum Kind { case boostTarget, wgDuty, idleTarget, idlePosition,
+                    rpm, map, mgp, baro, tps, lambda, afr, target, targetAFR, clTrim, clLTT, ect, iat,
                     knockCount, knockRetard, knockLevel, duty, ignition, oilP, fuelP }
 
     static func column(_ kind: Kind, in columns: [String]) -> Int? {
@@ -350,6 +374,10 @@ struct LogAnalysis {
         case .ignition: return first { $0.contains("final ign") } ?? first { $0.contains("ignition angle") || $0.contains("ign angle") } ?? first { $0.contains("ignition") && !$0.contains("trim") && !$0.contains("base") }
         case .oilP: return first { $0.contains("oil") && $0.contains("press") }
         case .fuelP: return first { $0.contains("fuel") && $0.contains("press") }
+        case .boostTarget: return first { $0.contains("boost") && $0.contains("target") && !$0.contains("error") && !$0.contains("trim") }
+        case .wgDuty: return first { ($0.contains("wastegate") || $0.contains("wgate") || ($0.contains("boost") && $0.contains("duty"))) && !$0.contains("base") }
+        case .idleTarget: return first { $0.contains("idle") && $0.contains("target") && !$0.contains("error") && !$0.contains("ign") }
+        case .idlePosition: return first { $0.contains("idle") && ($0.contains("position") || $0.contains("duty") || $0.contains("isc")) }
         }
     }
 
@@ -559,7 +587,216 @@ struct LogAnalysis {
             text += LogAnalysis.grid(cells.mapValues { "\($0.events)" + ($0.maxRetard > 0 ? " (\(LogAnalysis.f($0.maxRetard))°)" : "") }, x: it.x, y: it.y)
             text += "Use op \"knock_retard\" on [D\(it.id)] with value = degrees to pull (2 is typical) to retard these cells and half that in their neighbours.\n"
         }
+        if let tune { text += extras(logs: logs, tune: tune, catalog: catalog, opts: opts) }
         digest = text
+    }
+
+    // MARK: boost, warm-up, tip-in and idle
+
+    /// Boost duty, warm-up and accel tables, found by catalog topic or name (Link uses generic tables for these).
+    static func helperTables(_ tune: TuneFile, _ catalog: Catalog?) -> (boost: [(id: Int, x: TableAxis, y: TableAxis)], warmup: [(id: Int, x: TableAxis, y: TableAxis?)], accel: [(id: Int, x: TableAxis, y: TableAxis?)]) {
+        var boost: [(id: Int, x: TableAxis, y: TableAxis)] = [], warm: [(id: Int, x: TableAxis, y: TableAxis?)] = [], acc: [(id: Int, x: TableAxis, y: TableAxis?)] = []
+        for p in tune.parameters where !p.readOnly && !p.rows.isEmpty {
+            let name = (catalog?.byId[p.dataId]?.name ?? "").lowercased(), topic = (catalog?.topic(p.dataId) ?? "").lowercased()
+            let ax = TuneAxes.axes(for: p.dataId, in: tune, catalog: catalog)
+            guard let x = ax.x else { continue }
+            if topic.contains("boostbasetable") || ((name.contains("wastegate") || name.contains("wgate") || name.contains("boost")) && (name.contains("duty") || name.contains("base dc")) && !name.contains("trim") && !name.contains("ratio")),
+               let y = ax.y { boost.append((p.dataId, x, y)) }
+            if topic.contains("warmupenrichment") || name.contains("warmup enrichment") || name.contains("warm up enrichment") { warm.append((p.dataId, x, ax.y)) }
+            if (topic.contains("accelenrichment") && name.contains("sens")) || name.contains("accel fuel sens") { acc.append((p.dataId, x, ax.y)) }
+        }
+        return (boost, warm, acc)
+    }
+
+    private mutating func extras(logs: [(name: String, table: LogTable)], tune: TuneFile, catalog: Catalog?, opts: Options) -> String {
+        let tables = LogAnalysis.helperTables(tune, catalog)
+        let mainFuel = LogAnalysis.tables(tune, catalog).fuel.first
+        let fuelMap = mainFuel.flatMap { corrections[$0.id] } ?? [:]
+        var text = ""
+        var boostStats: [Int: [[Int]: (w: Double, e: Double)]] = [:]
+        var bands: [Int: (n: Int, target: Double, actual: Double, over: Double, duty: Double)] = [:]
+        var warmStats: [Int: [[Int]: (w: Double, f: Double)]] = [:]
+        var tipIns: [Int: [Int: (lean: Int, rich: Int, peakLean: Double, peakRich: Double)]] = [:]
+        var tipText: [String] = []
+        var idle: (n: Int, rpm: Double, rpmSq: Double, err: Double, errN: Int, pos: Double, posN: Int, lam: Double, lamN: Int) = (0, 0, 0, 0, 0, 0, 0, 0, 0)
+        var boostAbsolute: Bool?
+
+        for (_, log) in logs {
+            let ch = Channels(log), n = ch.n
+            guard n > 2 else { continue }
+            let rpm = ch.rpm, tps = ch.raw(.tps), ect = ch.raw(.ect), lam = ch.lambda, tgt = ch.target
+            let map = ch.map, mgp = ch.mgp, bt = ch.raw(.boostTarget), duty = ch.raw(.wgDuty)
+
+            // Boost: wide-open throttle samples where boost is being asked for.
+            if let bt, let rpm, let tps {
+                if boostAbsolute == nil {
+                    let asked = (0..<n).compactMap { (tps[$0] ?? 0) > 80 ? bt[$0] : nil }.sorted()
+                    if !asked.isEmpty { boostAbsolute = asked[asked.count / 2] > 90 }
+                }
+                let actual = boostAbsolute == true ? map : mgp
+                if let actual, let absolute = boostAbsolute {
+                    for i in 0..<n {
+                        guard let r = rpm[i], let t = tps[i], t > 80, r > 2000, let target = bt[i], let a = actual[i] else { continue }
+                        let gauge = absolute ? target - 101.3 : target
+                        guard gauge > 10 else { continue }
+                        let band = Int(r / 500) * 500
+                        var b = bands[band] ?? (0, 0, 0, -999, 0)
+                        b.n += 1; b.target += target; b.actual += a; b.over = max(b.over, a - target); b.duty += duty?[i] ?? nil ?? 0
+                        bands[band] = b
+                        for bt2 in tables.boost {
+                            guard let xv = ch.axis(bt2.x)?[i] ?? nil, let yv = ch.axis(bt2.y)?[i] ?? nil else { continue }
+                            for (key, w) in LogAnalysis.weights(bt2.x, bt2.y, xv, yv) where w > 0.01 {
+                                var s = boostStats[bt2.id, default: [:]][key] ?? (0, 0)
+                                s.w += w; s.e += w * (target - a)
+                                boostStats[bt2.id, default: [:]][key] = s
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Warm-up: cold, steady samples; how far lambda is off once the warm fuel table is right.
+            if let lam, let ect {
+                var lastTransient = -Double.infinity
+                for i in 1..<n {
+                    let t = log.time[i], dt = t - log.time[i - 1]
+                    if let tp = tps, let a = tp[i], let b = tp[i - 1], dt > 0, abs(a - b) / dt > 20 { lastTransient = t }
+                    guard let e = ect[i], e < opts.warmECT, e > -30, t - lastTransient > 0.6, let m = lam[i], (0.65...1.35).contains(m) else { continue }
+                    if let tp = tps?[i], let r = rpm?[i] ?? nil, tp < 1.5, r > 1400 { continue }
+                    guard let target = tgt?[i] ?? nil, (0.6...1.6).contains(target) else { continue }
+                    // Take out the warm fuel table's own error at this point, so only the cold part is left.
+                    var fuelError = 1.0
+                    if let ft = mainFuel, let xv = ch.axis(ft.x)?[i] ?? nil, let yv = ch.axis(ft.y)?[i] ?? nil {
+                        var w = 0.0, sum = 0.0
+                        for (k, wt) in LogAnalysis.weights(ft.x, ft.y, xv, yv) { if let c = fuelMap[k] { w += wt; sum += wt * c.percent } }
+                        if w > 0.5 { fuelError = 1 + sum / w / 100 }
+                    }
+                    let f = max(0.7, min(1.3, m / target / fuelError))
+                    for wt in tables.warmup {
+                        guard let xv = ch.axis(wt.x)?[i] ?? nil else { continue }
+                        let yv = wt.y.flatMap { ch.axis($0)?[i] ?? nil }
+                        let ws: [[Int]: Double] = wt.y.map { y in yv.map { LogAnalysis.weights(wt.x, y, xv, $0) } ?? [:] }
+                            ?? { let (c0, c1, fx) = LogAnalysis.locate(wt.x, xv); return [[0, c0]: 1 - fx, [0, c1]: fx] }()
+                        for (key, w) in ws where w > 0.01 {
+                            var s = warmStats[wt.id, default: [:]][key] ?? (0, 0)
+                            s.w += w; s.f += w * f
+                            warmStats[wt.id, default: [:]][key] = s
+                        }
+                    }
+                }
+            }
+
+            // Tip-in: fast throttle openings on a warm engine, and what lambda did right after.
+            if let lam, let tps, let rpm {
+                var i = 1
+                while i < n {
+                    let dt = log.time[i] - log.time[i - 1]
+                    guard let a = tps[i], let b = tps[i - 1], dt > 0, (a - b) / dt > 50, (ect?[i] ?? nil ?? 80) >= opts.warmECT, let r = rpm[i] else { i += 1; continue }
+                    let start = log.time[i], delay = LogAnalysis.sensorDelay(rpm: r)
+                    var lean = 0.0, rich = 0.0
+                    var j = i
+                    while j < n && log.time[j] < start + 0.9 + delay {
+                        // Start early: real sensor delay varies, and the spike is short.
+                        if log.time[j] >= start + delay * 0.5, let m = lam[j], let target = tgt?[j] ?? nil, m < 1.5 {
+                            lean = max(lean, m - target); rich = min(rich, m - target)
+                        }
+                        j += 1
+                    }
+                    for at in tables.accel where (at.x.source + at.x.unit).lowercased().contains("rpm") || at.x.source.lowercased().contains("speed") {
+                        let col = CopilotPlanner.nearest(at.x, count: at.x.active, r)
+                        var e = tipIns[at.id, default: [:]][col] ?? (0, 0, 0, 0)
+                        if lean > 0.07 { e.lean += 1 } else if rich < -0.10 { e.rich += 1 }
+                        e.peakLean = max(e.peakLean, lean); e.peakRich = min(e.peakRich, rich)
+                        tipIns[at.id, default: [:]][col] = e
+                    }
+                    if lean > 0.07 || rich < -0.10 {
+                        tipText.append("\(Int(r)) RPM at \(LogAnalysis.f((start * 10).rounded() / 10)) s: " + (lean > 0.07 ? "lean spike +\(LogAnalysis.f((lean * 1000).rounded() / 1000)) λ" : "rich dip \(LogAnalysis.f((rich * 1000).rounded() / 1000)) λ"))
+                    }
+                    i = max(j, i + 1)
+                }
+            }
+
+            // Idle: closed throttle, low RPM, warm.
+            if let rpm, let tps {
+                let it = ch.raw(.idleTarget), pos = ch.raw(.idlePosition)
+                for i in 0..<n {
+                    guard let r = rpm[i], let t = tps[i], t < 2, r > 400, r < 1600, (ect?[i] ?? nil ?? 80) >= opts.warmECT else { continue }
+                    idle.n += 1; idle.rpm += r; idle.rpmSq += r * r
+                    if let target = it?[i] ?? nil, target > 0 { idle.err += r - target; idle.errN += 1 }
+                    if let p = pos?[i] ?? nil { idle.pos += p; idle.posN += 1 }
+                    if let m = lam?[i] ?? nil, m < 1.5 { idle.lam += m; idle.lamN += 1 }
+                }
+            }
+        }
+
+        // Boost report.
+        if !bands.isEmpty {
+            text += "\n### Boost control (wide-open throttle, boost requested)\nTarget and actual are \(boostAbsolute == true ? "absolute MAP" : "gauge MGP") kPa.\n| RPM | Target | Actual | Avg error | Max overshoot | WG duty |\n|---|---|---|---|---|---|\n"
+            for band in bands.keys.sorted() {
+                let b = bands[band]!, k = Double(b.n)
+                text += "| \(band) | \(LogAnalysis.f((b.target / k).rounded())) | \(LogAnalysis.f((b.actual / k).rounded())) | \(CopilotPlan.signed((b.actual - b.target) / k)) | \(CopilotPlan.signed(b.over)) | \(LogAnalysis.f((b.duty / k).rounded())) % |\n"
+                if b.over > 15 { warnings.append("BOOST OVERSHOOT: \(LogAnalysis.f(b.over.rounded())) kPa over target around \(band) RPM") }
+            }
+            let short = bands.filter { ($0.value.actual - $0.value.target) / Double($0.value.n) < -15 }.keys.sorted()
+            if let first = short.first { text += "Boost is more than 15 kPa short of target from \(first) to \(short.last!) RPM (spool, or wastegate duty too low).\n" }
+            for w in warnings where w.hasPrefix("BOOST") { text += "Warning: " + w + "\n" }
+        }
+        for bt in tables.boost {
+            guard let cells = boostStats[bt.id] else { continue }
+            var map: [[Int]: Correction] = [:]
+            for (k, s) in cells where s.w >= max(3, opts.minWeight) {
+                let err = s.e / s.w
+                map[k] = Correction(percent: max(-5, min(5, 0.25 * err)), weight: s.w, measured: 0, target: err, trim: 0)
+            }
+            guard !map.isEmpty else { continue }
+            boostDuty[bt.id] = map
+            text += "\n### Boost duty corrections for \(catalog?.name(bt.id) ?? "D\(bt.id)") [D\(bt.id)]\nCell = suggested wastegate duty change in %DC (0.25 %DC per kPa of error, max ±5 per pass; + = more duty, more boost). Rows: \(bt.y.title). Columns: \(bt.x.title).\n"
+            text += LogAnalysis.grid(map.mapValues { CopilotPlan.signed($0.percent) }, x: bt.x, y: bt.y)
+            text += "Use op \"boost_correct\" on [D\(bt.id)]. Assumes more duty gives more boost (the usual wastegate solenoid setup); check that before applying.\n"
+        }
+        if bands.isEmpty == false && boostDuty.isEmpty && !tables.boost.isEmpty {
+            text += "The boost duty table's axes don't match logged channels, so duty can't be corrected cell by cell; use the table above.\n"
+        }
+
+        // Warm-up report.
+        for wt in tables.warmup {
+            guard let cells = warmStats[wt.id] else { continue }
+            var map: [[Int]: Correction] = [:]
+            for (k, s) in cells where s.w >= opts.minWeight { map[k] = Correction(percent: (s.f / s.w - 1) * 100, weight: s.w, measured: 0, target: 0, trim: 0) }
+            guard !map.isEmpty else { continue }
+            warmup[wt.id] = map
+            text += "\n### Warm-up enrichment corrections for \(catalog?.name(wt.id) ?? "D\(wt.id)") [D\(wt.id)]\nCold, steady samples, with the warm fuel table's logged error taken out. Cell = suggested change in total fuel while cold (%; + = lean, more enrichment). Most accurate once the warm fuel table has been corrected.\n"
+            if let y = wt.y { text += LogAnalysis.grid(map.mapValues { CopilotPlan.signed($0.percent) + "% (\(Int($0.weight.rounded())))" }, x: wt.x, y: y) }
+            else { text += map.keys.sorted { $0[1] < $1[1] }.map { "\(TuneExport.num(wt.x.values[$0[1]])) \(wt.x.unit): \(CopilotPlan.signed(map[$0]!.percent))%" }.joined(separator: ", ") + "\n" }
+            text += "Use op \"warmup_correct\" on [D\(wt.id)].\n"
+        }
+
+        // Tip-in report.
+        for at in tables.accel {
+            guard let cols = tipIns[at.id], !cols.isEmpty else { continue }
+            var map: [[Int]: Correction] = [:]
+            for (c, e) in cols where e.lean != e.rich {
+                let pct = e.lean > e.rich ? min(25, 8 + e.peakLean * 100) : -min(25, 8 + abs(e.peakRich) * 60)
+                map[[0, c]] = Correction(percent: pct, weight: Double(e.lean + e.rich), measured: e.peakLean, target: e.peakRich, trim: 0)
+            }
+            accel[at.id] = map
+            text += "\n### Tip-in (acceleration enrichment) for \(catalog?.name(at.id) ?? "D\(at.id)") [D\(at.id)]\n"
+            text += cols.keys.sorted().map { c in let e = cols[c]!; return "\(TuneExport.num(at.x.values[c])) RPM: \(e.lean) lean, \(e.rich) rich" + (map[[0, c]].map { " → \(CopilotPlan.signed($0.percent))%" } ?? "") }.joined(separator: "; ") + "\n"
+            if !map.isEmpty { text += "Use op \"accel_correct\" on [D\(at.id)] to scale those RPM columns.\n" }
+        }
+        if !tipText.isEmpty { text += "Tip-in events off target: " + tipText.prefix(12).joined(separator: "; ") + (tipText.count > 12 ? " …" : "") + "\n" }
+
+        // Idle report.
+        if idle.n > 20 {
+            let mean = idle.rpm / Double(idle.n), sd = sqrt(max(0, idle.rpmSq / Double(idle.n) - mean * mean))
+            text += "\n### Idle (warm, closed throttle)\n\(idle.n) samples: \(Int(mean)) RPM average, ±\(Int(sd)) RPM"
+            if idle.errN > 0 { text += ", \(CopilotPlan.signed(idle.err / Double(idle.errN))) RPM from idle target" }
+            if idle.posN > 0 { text += ", idle valve \(LogAnalysis.f((idle.pos / Double(idle.posN) * 10).rounded() / 10)) %" }
+            if idle.lamN > 0 { text += ", lambda \(LogAnalysis.f((idle.lam / Double(idle.lamN) * 1000).rounded() / 1000))" }
+            text += ".\n"
+            if sd > 75 { warnings.append("IDLE HUNTING: idle speed swings ±\(Int(sd)) RPM"); text += "Warning: idle hunts (±\(Int(sd)) RPM). Check idle control gains, idle ignition control and the base position table.\n" }
+        }
+        return text
     }
 
     /// The fuel tables, ignition tables and lambda target table that logs are analysed against.
@@ -752,7 +989,7 @@ enum TuneCheck {
 
 enum TuneContext {
     static func build(tune: TuneFile?, catalog: Catalog?, fileName: String, focusID: Int?, mainTables: [Int],
-                      extraTables: Set<Int>, blocked: Set<Int>, logs: LogAnalysis?, live: String?, modified: Set<Int> = []) -> String {
+                      extraTables: Set<Int>, blocked: Set<Int>, logs: LogAnalysis?, live: String?, modified: Set<Int> = [], history: String? = nil) -> String {
         var s = ""
         guard let tune else {
             s += "# TUNE CONTEXT\nNo tune is open. You can answer general tuning questions, but you can't propose changes until the user opens a tune or reads one from the ECU.\n"
@@ -810,6 +1047,7 @@ enum TuneContext {
         if !modified.isEmpty {
             s += "\n# EDITED SINCE THE TUNE WAS OPENED\n" + modified.sorted().map { "\(catalog?.name($0) ?? "D\($0)") [D\($0)]" }.joined(separator: ", ") + "\n"
         }
+        if let history { s += "\n# TUNE HISTORY (newest first; saved versions of this car's tune)\n" + history + "\n" }
         if let logs, !logs.digest.isEmpty { s += "\n# LOG ANALYSIS\n" + logs.digest }
         else { s += "\n# LOG ANALYSIS\nNo logs attached. The user can attach CSV logs with the + button.\n" }
         if let live { s += "\n# LIVE ECU DATA\n" + live }
@@ -846,7 +1084,7 @@ enum CopilotPrompt {
     ```
     Fields:
     - id: the DataId.
-    - op: "set" (to value), "add" (add value, same units), "percent" (change by value %, e.g. 5 or -3), "multiply", "lambda_correct" (apply the logged lambda correction map to the region; value = max % per cell, default 15), "knock_retard" (pull value degrees from cells that knocked in the logs and half that from their neighbours; default 2), "smooth" (value = strength 0–1, default 0.5).
+    - op: "set" (to value), "add" (add value, same units), "percent" (change by value %, e.g. 5 or -3), "multiply", "lambda_correct" (apply the logged lambda correction map to the region; value = max % per cell, default 15), "knock_retard" (pull value degrees from cells that knocked in the logs and half that from their neighbours; default 2), "boost_correct" (apply the logged wastegate duty corrections), "warmup_correct" (apply the cold-start corrections to the warm-up enrichment table), "accel_correct" (scale accel enrichment RPM columns that went lean or rich on tip-in), "smooth" (value = strength 0–1, default 0.5).
     - x, y: [from, to] in the axis' own units (RPM, kPa, %…), inclusive. Omit an axis for all of it. Use breakpoints from the table when you can.
     - cells: exact values for individual cells, [[x, y, value], …] using axis values, or [[axisValue, value], …] for 1-D tables. Use with op "set". Use this to write a full new table or a hand-shaped region.
     - For a single setting give just id, op and value.

@@ -16,6 +16,38 @@
 > - A whole tune (2 940 settings, ~19 000 values) reads in 38 s and matched the
 >   tune file saved from PCLink exactly except 3 runtime values.
 >
+> **Captured from real PCLink 7.8.2 writing to the ECU (2026-11-26)** — same ECU, logged with the
+> `tools/ftd2xx-logger` stand-in for `ftd2xx.dll` (every byte PCLink sent and received). Test: Fuel
+> Table 1 at MGP −84.8 / 0 RPM changed 61.1 → 60.0, F4 Store, power cycle, restored, Store, power cycle.
+> PCLink does **not** use `0x2B`/`0x2A` at all. It works on ECU memory directly, all on address `0x5B`:
+>
+> | Cmd | Request payload | Reply | Seen |
+> |---|---|---|---|
+> | `0x00` | `[addr u16][len u16]` | the `len` bytes at `addr` | reads the whole calibration image on connect, 0x0000–0xDCFA (56 570 bytes) in 0x24CC-byte chunks |
+> | `0x0D` | `[addr u16][len u16]` | `len` bytes | reads a 33 856-byte table on connect: records of `[RAM addr u16][type u8][flags u8]`, some followed by `[scale f32][offset f32]`. All addresses are in working RAM (below ~0x5000) and arrays appear as runs of consecutive addresses, so this is the **live-data** map, not the tune map. |
+> | `0x02` | `[addr u16][len u16][data]` | echoes `data` | **write memory.** The test value: `5A 5B 00 02 00 08 91 1B 00 02 02 58` = 2 bytes at 0x911B ← 0x0258 = 600 = 60.0 × 10 (D2365 has `Multi="0.1"`). The restore wrote all 440 cells at once: 880 bytes from 0x911B. Also sent once a second as a heartbeat: 1 byte at 0x90FB, an incrementing counter. |
+> | `0x20` | — | `00 01` | **store** — sent exactly once per F4 press (11:12:44 and ~11:13:50). |
+> | `0x23` | `01` / `00` | `00 01` | brackets a bulk write: `0x23 01`, the writes (PCLink sends the burst twice), `0x23 00`, then `0x20` store. Seen identically in both captures. |
+> | `0x03` | — | `00 01` | status/ping on connect and periodically. |
+> | `0x09`, `0x32` | — | ~1 954 / ~1 465 bytes | live data, polled ~39×/s and 1×/s. |
+>
+> Cross-check: in the calibration image read on connect, 0x911B holds `02 63` = 611 = **61.1**, the
+> cell's value before the test. Values are big-endian raw integers; display value = raw × `Multi` +
+> `Offset` from the tune file. A second capture the same day reproduced every byte of the sequence.
+>
+> **Where each setting lives (the address map).** It isn't sent over USB, and it isn't in PCLink.exe,
+> `ECU.cfgr` or the tune file. Settings are grouped by function (the `Parent` menu group: fuel, ignition,
+> boost, idle…) in the firmware's own struct order, which nothing outside the ECU firmware describes. PCLink
+> ships the firmware encrypted; OpenLink doesn't decrypt it. What *is* known comes from the captures:
+> `docs/maps/g4x-23000-fw6.31.2.json` lists 62 settings for this ECU and firmware that occur at exactly one
+> place in memory (all main fuel, ignition, lambda, dwell, warm-up, injector and crank tables), each with
+> its evidence. Single settings whose values repeat in memory can't be placed this way.
+>
+> **Path to writing without an address map:** the ECU already answers `0x2B` *read by DataId* (confirmed
+> above). PCLink's code also builds `0x2A` *write by DataId* (static analysis below). If the ECU accepts
+> `0x2A`, OpenLink never needs addresses. That's a one-value bench test: write a harmless cell with `0x2A`,
+> no store, read it back with `0x2B`, write the original back, power cycle (RAM-only changes are lost).
+>
 > Sections below are the original static-analysis notes; where they disagree, the box above wins.
 
 Source: static analysis of **PCLink 7.8.2** (`PCLink.exe`, 32-bit C++Builder), class

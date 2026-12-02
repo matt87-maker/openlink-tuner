@@ -14,11 +14,13 @@ final class LogStore {
     private var startT: Double?
     private(set) var currentFile: URL?
 
+    static func header(_ c: PhoneLink.Channel) -> String { "\(c.name) [\(c.unit)] (D\(c.id))" }
+
     func start(channels: [PhoneLink.Channel]) {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH-mm-ss"
         let name = "Log \(f.string(from: Date())).csv"
         let url = folder.appendingPathComponent(name)
-        let header = (["Time (s)"] + channels.map { "\($0.name) [\($0.unit)] (D\($0.id))" })
+        let header = (["Time (s)"] + channels.map(LogStore.header))
             .map { "\"\($0)\"" }.joined(separator: ",") + "\n"
         FileManager.default.createFile(atPath: url.path, contents: Data(header.utf8))
         handle = try? FileHandle(forWritingTo: url)
