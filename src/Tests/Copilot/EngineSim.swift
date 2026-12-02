@@ -18,12 +18,19 @@ struct EngineSim {
         var knockRegion: (rpm: ClosedRange<Double>, mgp: ClosedRange<Double>)? = (4000...5000, 45...75)
         var seed: UInt64 = 42
         var sensorNoise = 0.004
+        var boostTargetAbsolute = false       // log boost target as absolute kPa instead of gauge
+        var boostOvershoot = 18.0             // kPa over target around 5000 RPM on pulls
+        var warmupOverFuel = 1.33             // ECU warm-up enrichment ÷ what the engine really needs
+        var idleHunt = 150.0                  // RPM swing at idle
+        var wallWetting = 0.3                 // lean spike on fast throttle openings (fraction)
     }
 
     let fuelID: Int, fx: TableAxis, fy: TableAxis
     let ignID: Int?, ix: TableAxis?, iy: TableAxis?
     let target: (x: TableAxis?, y: TableAxis?, p: TuneFile.Parameter)?
     let original: TuneFile.Parameter
+    let warmupTable: (id: Int, x: TableAxis, y: TableAxis?)?
+    var originalWarmup: TuneFile.Parameter?
     var options = Options()
 
     init?(tune: TuneFile, catalog: Catalog?) {
@@ -32,7 +39,12 @@ struct EngineSim {
         fuelID = f.id; fx = f.x; fy = f.y; original = p
         ignID = t.ign.first?.id; ix = t.ign.first?.x; iy = t.ign.first?.y
         target = t.target
+        warmupTable = LogAnalysis.helperTables(tune, catalog).warmup.first
+        originalWarmup = warmupTable.flatMap { tune.parameter($0.id) }
     }
+
+    /// What the engine really needs from the warm-up table at a cell (the tune over-fuels by `warmupOverFuel`).
+    func warmupTruth(_ value: Double) -> Double { value / options.warmupOverFuel }
 
     /// How far the real engine's fuel need is from the original table: smooth, about ±10 %.
     static func error(rpm: Double, mgp: Double) -> Double {
@@ -97,6 +109,7 @@ struct EngineSim {
             for k in 0..<steps {
                 rpm = 2500 + 4200 * Double(k) / Double(steps)
                 mgp = min(maxBoost, -10 + Double(k) * dt * 45)
+                if rpm > 4700 && rpm < 5400 && mgp >= maxBoost - 1 { mgp = min(maxBoost + options.boostOvershoot, mgp + options.boostOvershoot * sin((rpm - 4700) / 700 * .pi)) }
                 out.append((rpm, mgp, 100))
             }
             hold(2000, -70, 3, ramp: 1.5)                     // decel, fuel cut
@@ -116,22 +129,32 @@ struct EngineSim {
         let n = drive.count
         var cols: [String] = ["Engine Speed (RPM)", "MAP (kPa)", "MGP (kPa)", "Barometric Pressure (kPa)", "TP (Main) (%)",
                               "Lambda 1", "CLL Fuel Corr (%)", "ECT (°C)", "IAT (°C)", "Knock Count Cyl 1", "Knock Retard (°)",
-                              "Inj Duty Cycle (%)", "Ignition Angle (°)"]
+                              "Inj Duty Cycle (%)", "Ignition Angle (°)", "Boost Target (kPa)", "Wastegate Duty (%)", "Idle Target (RPM)", "Idle Position (%)"]
         if options.logTargetChannel { cols.insert("Lambda 1 Target", at: 6) }
         var data = Array(repeating: [Double?](), count: cols.count)
         var actual = [Double](repeating: 1, count: n)
-        var trim = 0.0, ae = 0.0, knockCount = 0.0, retard = 0.0, sensor = 1.0
+        var trim = 0.0, ae = 0.0, wet = 0.0, knockCount = 0.0, retard = 0.0, sensor = 1.0
+        let warmTable = warmupTable.flatMap { tune.parameter($0.id) }
         var lastTps = drive.first?.tps ?? 0
         var ect = 40.0
         for i in 0..<n {
-            let (rpm, mgp, tps) = drive[i]
+            var (rpm, mgp, tps) = drive[i]
+            let idling = tps < 12 && rpm < 1000 && mgp < -60
+            if idling { rpm += options.idleHunt * sin(2 * .pi * Double(i) * dt / 1.5); tps = 1.2 }
             let t = Double(i) * dt
             ect = min(88, ect + dt * 0.4)
             // Acceleration enrichment on throttle steps.
             let dTps = (tps - lastTps) / dt; lastTps = tps
-            if dTps > 20 { ae = min(0.25, ae + 0.15) }
+            if dTps > 20 { ae = min(0.25, ae + 0.15); wet = min(0.5, wet + options.wallWetting) }
             ae *= exp(-dt / 0.35)
-            let warm = ect < 65 ? 1 + (65 - ect) / 100 : 1
+            wet *= exp(-dt / 0.15)
+            // Warm-up: the ECU adds its table's enrichment; the engine needs less (over-fuelled when cold).
+            var warm = 1.0
+            if let wt = warmupTable, let table = warmTable,
+               let we = LogAnalysis.interpolate(table, x: wt.x, y: wt.y, xv: ect, yv: wt.y.map { axisInput($0, rpm: rpm, mgp: mgp, tps: tps) }),
+               let orig = LogAnalysis.interpolate(originalWarmup ?? table, x: wt.x, y: wt.y, xv: ect, yv: wt.y.map { axisInput($0, rpm: rpm, mgp: mgp, tps: tps) }) {
+                warm = (1 + we / 100) / (1 + warmupTruth(orig) / 100)
+            } else if ect < 65 { warm = 1 + (65 - ect) / 100 }
             let tgt = target.flatMap { tt in LogAnalysis.interpolate(tt.p, x: tt.x, y: tt.y,
                        xv: tt.x.map { axisInput($0, rpm: rpm, mgp: mgp, tps: tps) }, yv: tt.y.map { axisInput($0, rpm: rpm, mgp: mgp, tps: tps) }) } ?? (mgp > 0 ? 0.82 : 1.0)
             let xv = axisInput(fx, rpm: rpm, mgp: mgp, tps: tps), yv = axisInput(fy, rpm: rpm, mgp: mgp, tps: tps)
@@ -139,7 +162,7 @@ struct EngineSim {
             let origVE = LogAnalysis.interpolate(original, x: fx, y: fy, xv: xv, yv: yv) ?? 1
             let trueVE = origVE * EngineSim.error(rpm: rpm, mgp: mgp)
             let overrun = tps < 1 && rpm > 1500
-            var lam = overrun ? 2.0 : tgt * trueVE / max(1e-6, tableVE * (1 + trim / 100) * (1 + ae) * warm)
+            var lam = overrun ? 2.0 : tgt * trueVE * (1 + wet) / max(1e-6, tableVE * (1 + trim / 100) * (1 + ae) * warm)
             lam = max(0.6, min(2.0, lam))
             actual[i] = lam
             // Sensor: transport delay + first-order lag + noise.
@@ -161,7 +184,10 @@ struct EngineSim {
             let duty = min(100, rpm / 7000 * (mgp + 101.3) / 171 * 75 * tableVE / max(origVE, 1e-6))
             var row: [Double?] = [rpm, mgp + 101.3, mgp, 101.3, tps, measured]
             if options.logTargetChannel { row.append(tgt) }
-            row += [clActive || abs(trim) > 0.05 ? trim : 0, ect, 25 + max(0, mgp) * 0.3, knockCount, retard, duty, ignAngle - retard]
+            let wot = tps > 80
+            let boostTarget = wot ? min(70, maxBoost) : 0
+            row += [clActive || abs(trim) > 0.05 ? trim : 0, ect, 25 + max(0, mgp) * 0.3, knockCount, retard, duty, ignAngle - retard,
+                    options.boostTargetAbsolute ? boostTarget + 101.3 : boostTarget, wot ? 45 : 0, 900, idling ? 30 : 0]
             for c in 0..<cols.count { data[c].append(row[c]) }
             _ = t
         }

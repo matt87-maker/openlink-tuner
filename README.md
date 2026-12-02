@@ -78,16 +78,28 @@ Answers come from your OpenAI API key (saved in the Keychain, gear icon) or your
 **Auto-tune from logs** — in a fuel or ignition table, **Auto-tune → Analyse Logs…** shows the
 suggested fuel change in every cell that has data (or the knock count, in ignition tables), and
 **Correct cells** / **Pull 2° where it knocked** applies it, to the whole table or just the selection.
-The analysis uses every sample. It shifts lambda for sensor delay, includes any closed-loop trim the
-ECU was already adding, ignores cold, overrun and throttle-transient samples, and shares each sample
-between the four nearest cells. An automatic tune check flags lean targets on boost, timing rising
-with boost, rough tables, missing dead times and dangerous log readings (lean under boost, knock,
-temperatures, injector duty, oil pressure).
+The same works on the boost duty, warm-up enrichment and accel enrichment tables (wastegate duty from
+boost target vs actual, cold-start fuel with the warm fuel table's own error taken out, and tip-in
+lean/rich spikes per RPM). **Live Auto-tune While Driving** fills the overlay in real time from the
+ECU, and a yellow box marks the cell the engine is in. The analysis uses every sample: lambda shifted
+for sensor delay, closed-loop trim included, cold / overrun / throttle-transient samples left out,
+each sample shared between the four nearest cells. Idle hunting, boost overshoot, knock, lean under
+boost, temperatures, injector duty and oil pressure are flagged.
+
+**Recording for tuning** — live logs also record MGP, baro, lambda target, closed-loop trims, knock
+count and level, boost target, wastegate duty, warm-up and accel fuel and idle target/position, so
+your own recordings carry everything auto-tune needs. These extra channels stay off the gauges;
+slow channels are read less often to keep the sample rate up, and channels an ECU doesn't support
+are skipped.
+
+**Tune versions** (clock button, ⇧⌘Y) — a snapshot with a note is kept per car every time you save,
+apply a Copilot or auto-tune change, or read from the ECU. Compare any version with the open tune or
+restore it (undoable). Copilot reads the history too.
 
 **Tested offline** — `src/Tests/Copilot` contains a simulated engine: a known "true" fuel need, a
 lambda sensor with delay and noise, closed-loop trim, acceleration enrichment, overrun fuel cut,
 a cold start and knock. On real Link tunes, auto-tune brings the fuel table from about 2.5 % RMS error to
-0.3 % in four passes. `src/Tests/CopilotClient` checks streaming and error handling against a mock
+0.3 % in four passes, and the boost, warm-up, tip-in, knock and idle checks find what the simulator planted. `src/Tests/CopilotClient` checks streaming and error handling against a mock
 OpenAI server. The commands to run both are at the top of each test file.
 
 <p align="center">

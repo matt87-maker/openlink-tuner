@@ -9,6 +9,9 @@ struct OpenLinkTunerApp: App {
     @StateObject private var phone = PhoneServer()
     @StateObject private var ecu = EcuManager()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    /// Optional PC Link-style light grey look; off (default) follows the Mac's light / dark setting.
+    @AppStorage("classicTheme") private var classicTheme = false
+    @AppStorage("show3DGraph") private var show3D = true
 
     var body: some Scene {
         WindowGroup {
@@ -18,6 +21,7 @@ struct OpenLinkTunerApp: App {
                 .environmentObject(phone)
                 .environmentObject(ecu)
                 .frame(minWidth: 1120, minHeight: 700)
+                .preferredColorScheme(classicTheme ? .light : nil)
                 .onAppear {
                     AppDelegate.shared = model
                     live.app = model
@@ -36,7 +40,21 @@ struct OpenLinkTunerApp: App {
                     model.loadLaunchArg()
                 }
         }
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
+            CommandGroup(before: .toolbar) {
+                Button(model.flyoutOpen ? "Hide ECU Settings" : "Show ECU Settings") { model.flyoutOpen.toggle() }
+                    .keyboardShortcut("1", modifiers: [.command])
+                Button("Runtime Values  (R / F12)") { model.openRuntimeWindow?() }
+                Divider()
+                Button("Main Fuel Table  (F)") { if let id = model.fuelTableId { model.go(.param(id)) } }
+                    .disabled(model.fuelTableId == nil)
+                Button("Main Ignition Table  (I)") { if let id = model.ignitionTableId { model.go(.param(id)) } }
+                    .disabled(model.ignitionTableId == nil)
+                Button("Back to Previous Table") { model.goBack() }
+                    .keyboardShortcut("[", modifiers: [.command]).disabled(model.backStack.isEmpty)
+                Divider()
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Open Tune…") { model.openPanel() }.keyboardShortcut("o")
                 Button("Compare With…") { model.openComparePanel() }
@@ -60,8 +78,15 @@ struct OpenLinkTunerApp: App {
                 }
                 .disabled(model.tune == nil)
                 Button("Copy Whole Tune for AI") { model.copyTuneForAI() }.disabled(model.tune == nil)
+                Divider()
+                Button("Tune Versions…") { model.showVersions = true }
+                    .keyboardShortcut("y", modifiers: [.command, .shift]).disabled(model.tune == nil)
             }
-            CommandMenu("ECU") {
+            CommandMenu("ECU Controls") {
+                Button(live.connected ? "Go Offline" : "Go Online") { live.select(live.source == .off ? .usb : .off) }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                    .disabled(!ecu.connected && live.source == .off)
+                Divider()
                 Button("Read Tune from ECU") { ecu.readTune(into: .open) }
                     .keyboardShortcut("r").disabled(!ecu.connected || ecu.reading)
                 Button("Compare Open Tune with ECU") { ecu.readTune(into: .compare) }
@@ -73,11 +98,39 @@ struct OpenLinkTunerApp: App {
                 Toggle("Read Tune Automatically When No Tune Is Open", isOn: $ecu.autoRead)
                 Toggle("Start Live Data When ECU Connects", isOn: $ecu.autoLive)
             }
+            CommandMenu("Logging") {
+                Button(live.recording ? "Stop PC Logging" : "Start PC Logging") { live.setRecording(!live.recording) }
+                    .disabled(!live.connected)
+                Divider()
+                Button("Live Data & Logs") { model.go(.live) }
+            }
+            CommandMenu("Layout") {
+                Button("Next Page") { model.cyclePage(1) }.keyboardShortcut(.tab, modifiers: [.control])
+                Button("Previous Page") { model.cyclePage(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
+                Divider()
+                if let id = model.previewId {
+                    Button("Keep \"\(model.name(id))\" as Page") { model.pin(id) }
+                }
+                Button("Close Page") { model.closePage(model.activePage) }
+                    .disabled({ if case .param = model.activePage { return false } else { return true } }())
+            }
+            CommandMenu("Options") {
+                Toggle("Always Use Light Theme", isOn: $classicTheme)
+                Toggle("Show 3D Graph Beside Tables", isOn: $show3D)
+            }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo") { model.undo() }.keyboardShortcut("z").disabled(!model.canUndo)
                 Button("Redo") { model.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!model.canRedo)
             }
         }
+
+        Window("Runtime Values", id: "runtime") {
+            RuntimeValuesView()
+                .environmentObject(live)
+                .preferredColorScheme(classicTheme ? .light : nil)
+        }
+        .defaultSize(width: 640, height: 420)
+        .windowResizability(.contentMinSize)
     }
 }
 
@@ -114,7 +167,26 @@ final class AppModel: ObservableObject {
     @Published var error: String?
     @Published var search = ""
     @Published var dirty = false
-    @Published var selectedId: Int? { didSet { if selectedId != nil { showLive = false; showCopilot = false } } }
+    @Published var selectedId: Int? {
+        didSet {
+            if selectedId != nil { showLive = false; showCopilot = false }
+            if let id = selectedId, !pinnedTables.contains(id) { previewId = id }
+            if let old = oldValue, old != selectedId, !goingBack {
+                backStack.append(old)
+                if backStack.count > 50 { backStack.removeFirst() }
+            }
+        }
+    }
+    // Workspace (PC Link-style shell): page tabs, ECU Settings flyout, back navigation.
+    @Published var pinnedTables: [Int] = []      // table pages shown as tabs
+    @Published var previewId: Int?               // setting opened from the tree that isn't a page yet
+    @Published var flyoutOpen = false
+    @Published var flyoutPinned = UserDefaults.standard.bool(forKey: "flyoutPinned") {
+        didSet { UserDefaults.standard.set(flyoutPinned, forKey: "flyoutPinned") }
+    }
+    @Published var backStack: [Int] = []
+    var goingBack = false
+    var openRuntimeWindow: (() -> Void)?
     @Published var hideReadOnly = true
     @Published var filter: SidebarFilter = .all
     @Published var compare: TuneFile?
@@ -126,6 +198,7 @@ final class AppModel: ObservableObject {
     @Published var showLearn = false
     @Published var showLive = false
     @Published var showCopilot = false
+    @Published var showVersions = false
     /// Logs analysed for auto-tune, shown as an overlay in fuel and ignition tables.
     @Published var autoTune: LogAnalysis?
     @Published var autoTuneLogs: [String] = []
@@ -163,6 +236,7 @@ final class AppModel: ObservableObject {
         do {
             let t = try TuneFile(fileURL: url)
             install(t, name: url.lastPathComponent, url: url)
+            if TuneVersions.list(versionKey).isEmpty { saveVersion(note: "First opened \(url.lastPathComponent)") }
             // remember this ECU model's layout (kept on this Mac) so its tune can be read over USB later
             if EcuTuneReader.learnLayout(from: url, linkId: t.memory.linkID) {
                 flash("Learned the layout for Link ID \(t.memory.linkID) — its tune can now be read from the ECU")
@@ -170,6 +244,43 @@ final class AppModel: ObservableObject {
         } catch {
             self.error = "Couldn't open \(url.lastPathComponent): \(error.localizedDescription)"
         }
+    }
+
+    // MARK: versions
+
+    var versionKey: String { tune.map { TuneVersions.key($0, fileName: fileName) } ?? "" }
+
+    /// Snapshot the open tune with a note (skipped when nothing changed since the last version).
+    func saveVersion(note: String, force: Bool = false) {
+        guard let t = tune, fileName != "Practice revision.pclx" else { return }
+        TuneVersions.save(t, key: versionKey, fileName: fileName, note: note, catalog: catalog, force: force)
+    }
+
+    /// Set every setting that differs from `other` back to its value there, as one undoable step.
+    @discardableResult
+    func restore(from other: TuneFile, label: String) -> Int {
+        guard let t = tune else { return 0 }
+        var recs: [EditRecord] = []
+        for d in TuneDiff.compare(t, other) {
+            guard let now = t.parameter(d.dataId), let then = other.parameter(d.dataId), !now.readOnly else { continue }
+            let dp = decimals(d.dataId)
+            if let a = now.scalar, let b = then.scalar, a != b, t.setScalar(d.dataId, value: b, decimals: dp) {
+                recs.append(EditRecord(id: d.dataId, target: .scalar, old: a, new: b))
+            }
+            for r in 0..<min(now.rows.count, then.rows.count) {
+                for c in 0..<min(now.rows[r].count, then.rows[r].count) where now.rows[r][c] != then.rows[r][c] {
+                    if t.setCell(d.dataId, row: r, col: c, value: then.rows[r][c], decimals: dp) {
+                        recs.append(EditRecord(id: d.dataId, target: .cell(r, c), old: now.rows[r][c], new: then.rows[r][c]))
+                    }
+                }
+            }
+        }
+        guard !recs.isEmpty else { flash("Already the same as that version"); return 0 }
+        undoStack.append(recs); redoStack = []
+        didEdit(Set(recs.map(\.id)))
+        let n = Set(recs.map(\.id)).count
+        flash("\(label): \(n) setting\(n == 1 ? "" : "s") · ⌘Z to undo")
+        return recs.count
     }
 
     /// Course editors own a separate model and never learn an ECU layout.
@@ -190,6 +301,7 @@ final class AppModel: ObservableObject {
         unreadIds = Set(report.notRead)
         scaleCheckIds = Set(report.scaleUncertain)
         ecuReadSummary = report.summary
+        saveVersion(note: "Read from the ECU")
         flash("Tune read from the ECU — Save to keep a .pclx backup")
     }
 
@@ -211,6 +323,9 @@ final class AppModel: ObservableObject {
         undoStack = []; redoStack = []
         if !t.memory.linkID.isEmpty { EcuTuneReader.lastLinkId = t.memory.linkID }
         computeMainTables()
+        pinnedTables = Array(mainTables.prefix(5))
+        previewId = nil
+        backStack = []
         recomputeDiffs()
         revision += 1
     }
@@ -251,13 +366,13 @@ final class AppModel: ObservableObject {
     func save() {
         guard let t = tune else { return }
         guard let url = fileURL else { return saveAs() }
-        do { try t.save(to: url); markSaved(); flash("Saved \(url.lastPathComponent)") }
+        do { try t.save(to: url); markSaved(); saveVersion(note: "Saved \(url.lastPathComponent)"); flash("Saved \(url.lastPathComponent)") }
         catch { self.error = error.localizedDescription }
     }
 
     func saveAs() {
         guard let t = tune, let url = savePanel(suggested: fileName.isEmpty ? "tune.pclx" : fileName, ext: "pclx") else { return }
-        do { try t.save(to: url); fileURL = url; fileName = url.lastPathComponent; markSaved(); flash("Saved \(url.lastPathComponent)") }
+        do { try t.save(to: url); fileURL = url; fileName = url.lastPathComponent; markSaved(); saveVersion(note: "Saved \(url.lastPathComponent)"); flash("Saved \(url.lastPathComponent)") }
         catch { self.error = error.localizedDescription }
     }
 

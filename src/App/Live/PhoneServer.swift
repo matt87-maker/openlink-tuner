@@ -115,13 +115,13 @@ final class PhoneServer: ObservableObject {
 
     private func greet(_ link: LinkConnection) {
         link.send(.hello(hello()))
-        link.send(.channels(live?.channels ?? []))
+        link.send(.channels(live?.dashboard ?? []))
         link.send(.logs(live?.logs.list() ?? []))
     }
 
     /// Re-send status to everyone (source changed, recording toggled, tune opened…).
     func broadcastState() {
-        for (_, c) in conns { c.link.send(.hello(hello())); c.link.send(.channels(live?.channels ?? [])) }
+        for (_, c) in conns { c.link.send(.hello(hello())); c.link.send(.channels(live?.dashboard ?? [])) }
     }
 
     func broadcastLogs() {

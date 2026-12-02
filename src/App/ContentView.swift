@@ -11,72 +11,26 @@ struct ContentView: View {
     @SceneStorage("lessonID") private var lessonID = Course.lessons[0].id
     @AppStorage("courseCompleted.v1") private var passed = ""
 
+    @Environment(\.openWindow) private var openWindow
+
     var body: some View {
-        NavigationSplitView {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    destination("Tune workspace", "slider.horizontal.3", !model.showLearn && !model.showLive && !model.showCopilot) {
-                        model.showLearn = false
-                        model.showLive = false
-                        model.showCopilot = false
-                        model.selectedId = nil
-                    }
-                    destination("Copilot", "sparkles", model.showCopilot && !model.showLearn) {
-                        model.showLearn = false
-                        model.showLive = false
-                        model.showCopilot = true
-                    }
-                    destination("Live data & logs", "waveform.path.ecg", model.showLive && !model.showLearn && !model.showCopilot) {
-                        model.showLearn = false
-                        model.showCopilot = false
-                        model.showLive = true
-                    }
-                    destination("Learn", "book", model.showLearn) { model.showLearn = true }
-                }
-                .padding(10)
-                Divider()
-                if model.showLearn { CourseOutline(selection: $lessonID, passed: passed) }
-                else { Sidebar() }
+        WorkspaceShell {
+            HSplitView {
+                CourseOutline(selection: $lessonID, passed: passed)
+                    .frame(minWidth: 220, idealWidth: 270, maxWidth: 380)
+                CourseReader(selection: $lessonID, passed: $passed, worksheet: worksheet)
+                    .frame(minWidth: 480)
             }
-            .navigationSplitViewColumnWidth(min: 252, ideal: 288, max: 420)
-        } detail: {
-            Group {
-                if model.showLearn { CourseReader(selection: $lessonID, passed: $passed, worksheet: worksheet) }
-                else if model.showCopilot { CopilotView(store: copilot) }
-                else if model.showLive { LiveView() }
-                else if model.tune == nil { Welcome() }
-                else if let id = model.selectedId, model.tune?.parameter(id) != nil { ParameterPage(id: id).id(id) }
-                else { Overview() }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } copilot: {
+            CopilotView(store: copilot)
         }
         .navigationTitle(model.fileName.isEmpty ? "OpenLink Tuner" : model.fileName)
         .navigationSubtitle(subtitle)
-        .toolbar {
-            ToolbarItem(placement: .navigation) { EcuStatusButton() }
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { model.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-                    .disabled(!model.canUndo).help("Undo (⌘Z)")
-                Button { model.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
-                    .disabled(!model.canRedo).help("Redo (⇧⌘Z)")
-                Button { model.openPanel() } label: { Label("Open", systemImage: "folder") }.help("Open tune (⌘O)")
-                Button { model.compare == nil ? model.openComparePanel() : model.closeCompare() } label: {
-                    Label(model.compare == nil ? "Compare" : "Stop comparing",
-                          systemImage: model.compare == nil ? "square.split.2x1" : "xmark.square")
-                }
-                .disabled(model.tune == nil).help(model.compare == nil ? "Compare with another tune (⇧⌘O)" : "Close the comparison")
-                Menu {
-                    Button("For AI (Markdown)…") { model.exportMarkdown() }
-                    Button("Copy whole tune for AI") { model.copyTuneForAI() }
-                    Button("JSON…") { model.exportJSON() }
-                    Button("Decrypted XML…") { model.exportXML() }
-                    if model.compare != nil { Divider(); Button("Comparison report…") { model.exportComparison() } }
-                } label: { Label("Export", systemImage: "square.and.arrow.up") }
-                .disabled(model.tune == nil).help("Export decrypted / AI-readable")
-                Button { model.save() } label: { Label("Save", systemImage: "square.and.arrow.down") }
-                    .disabled(model.tune == nil || !(model.dirty || model.isUnsavedECURead)).help("Save (⌘S)")
-            }
+        .onAppear {
+            model.openRuntimeWindow = { openWindow(id: "runtime") }
+            WorkspaceKeys.shared.install(model)
         }
+        .sheet(isPresented: $model.showVersions) { VersionsView().environmentObject(model) }
         .overlay { if ecu.reading { ReadingPanel() } }
         .overlay(alignment: .bottom) {
             if let t = model.toast {
@@ -96,18 +50,6 @@ struct ContentView: View {
         } message: { Text(model.error ?? "") }
     }
 
-    private func destination(_ title: String, _ icon: String, _ active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 14, weight: active ? .semibold : .regular))
-                .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                .background(active ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
-    }
-
     private var subtitle: String {
         var s: [String] = []
         if model.dirty { s.append("edited — \(model.modifiedIds.count) parameter\(model.modifiedIds.count == 1 ? "" : "s") changed") }
@@ -116,88 +58,7 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Sidebar
-
-struct Sidebar: View {
-    @State private var browsing = false
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        if let tune = model.tune {
-            VStack(spacing: 0) {
-                ecuHeader(tune)
-                Button(browsing ? "Hide parameter browser" : "Browse all parameters") { browsing.toggle() }
-                    .padding(.vertical, 6)
-                if browsing || !model.search.isEmpty || model.filter != .all {
-                filterBar
-                List(selection: $model.selectedId) {
-                    if model.filter == .all && model.search.isEmpty && !model.mainTables.isEmpty {
-                        Section("Main tables") {
-                            ForEach(model.mainTables, id: \.self) { id in
-                                if let p = tune.parameter(id) { ParamRow(p: p, icon: "star.fill", iconColor: .yellow).tag(id) }
-                            }
-                        }
-                    }
-                    let groups = model.groups
-                    if groups.isEmpty {
-                        Text(emptyText).foregroundStyle(.secondary).font(.callout)
-                    }
-                    ForEach(groups) { g in
-                        GroupSection(group: g, expanded: !model.search.isEmpty || model.filter != .all)
-                    }
-                }
-                .listStyle(.sidebar)
-                } else {
-                    List(selection: $model.selectedId) {
-                        Section("Main tables") {
-                            ForEach(model.mainTables.prefix(8), id: \.self) { id in
-                                if let p = tune.parameter(id) { ParamRow(p: p).tag(id) }
-                            }
-                        }
-                    }.listStyle(.sidebar)
-                }
-            }
-            .searchable(text: $model.search, placement: .sidebar, prompt: "Search parameters")
-        } else {
-            Spacer()
-        }
-    }
-
-    private var emptyText: String {
-        switch model.filter {
-        case .modified: return "Nothing edited yet."
-        case .diffs: return model.compare == nil ? "Open a tune to compare with (⇧⌘O)." : "No differences."
-        case .all: return "No matches."
-        }
-    }
-
-    private func ecuHeader(_ t: TuneFile) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "cpu").font(.title2).foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Link ID \(t.memory.linkID)").font(.headline)
-                Text("fw \(t.memory.firmware) · serial \(t.memory.serialNumber)").font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-    }
-
-    private var filterBar: some View {
-        VStack(spacing: 6) {
-            Picker("", selection: $model.filter) {
-                Text("All").tag(SidebarFilter.all)
-                Text("Modified \(model.modifiedIds.count)").tag(SidebarFilter.modified)
-                Text("Diffs \(model.diffs.count)").tag(SidebarFilter.diffs)
-            }
-            .pickerStyle(.segmented).labelsHidden()
-            Toggle("Hide runtime (read-only) values", isOn: $model.hideReadOnly)
-                .toggleStyle(.checkbox).font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 12).padding(.bottom, 6)
-        .controlSize(.small)
-    }
-}
+// MARK: - Settings tree rows
 
 struct GroupSection: View {
     @EnvironmentObject var model: AppModel
@@ -282,29 +143,6 @@ struct Welcome: View {
                   systemImage: ecu.connected ? "cable.connector" : "cable.connector.slash")
                 .font(.callout).foregroundStyle(ecu.connected ? Color.green : Color.secondary)
         }
-    }
-}
-
-/// Toolbar button showing the cable state, with the ECU actions.
-struct EcuStatusButton: View {
-    @EnvironmentObject var model: AppModel
-    @EnvironmentObject var ecu: EcuManager
-    var body: some View {
-        Menu {
-            Button("Read Tune from ECU") { ecu.readTune(into: .open) }.disabled(!ecu.connected || ecu.reading)
-            Button("Compare Open Tune with ECU") { ecu.readTune(into: .compare) }
-                .disabled(!ecu.connected || ecu.reading || model.tune == nil)
-            Divider()
-            Button("Import ECU layouts from PCLink installer…") { ecu.importLayouts() }
-            Divider()
-            Toggle("Read tune automatically when no tune is open", isOn: $ecu.autoRead)
-            Toggle("Start live data when ECU connects", isOn: $ecu.autoLive)
-        } label: {
-            Label(ecu.connected ? "ECU" : "No ECU",
-                  systemImage: ecu.connected ? "cable.connector" : "cable.connector.slash")
-                .foregroundStyle(ecu.connected ? Color.green : Color.secondary)
-        }
-        .help(ecu.connected ? "ECU connected" : "No Link ECU cable detected")
     }
 }
 
@@ -494,7 +332,7 @@ struct ParameterPage: View {
                     Text("This parameter has no editable value.").foregroundStyle(.secondary)
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
@@ -503,13 +341,13 @@ struct ParameterPage: View {
         let ax = model.axes(id)
         return HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.name(id)).font(.title.bold())
+                Text(model.name(id)).font(.title3.bold())
                 HStack(spacing: 8) {
                     Text(model.category(id))
                     if !model.unit(id).isEmpty { Text("· \(model.unit(id))") }
                     if p.isTable, let x = ax.x { Text("· X: \(x.title)") }
                     if p.isTable, let y = ax.y { Text("· Y: \(y.title)") }
-                    Text("· D\(id)").font(.system(.body, design: .monospaced))
+                    Text(verbatim: "· D\(id)").font(.system(.body, design: .monospaced))
                 }
                 .font(.callout).foregroundStyle(.secondary)
                 HStack(spacing: 6) {

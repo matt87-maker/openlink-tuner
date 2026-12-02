@@ -22,7 +22,7 @@ struct LiveView: View {
                 header
                 if live.source == .usb { usbNotice }
                 LazyVGrid(columns: cols, spacing: 10) {
-                    ForEach(live.channels) { c in GaugeTile(channel: c, value: live.latest[c.id], history: live.history[c.id] ?? []) }
+                    ForEach(live.dashboard) { c in GaugeTile(channel: c, value: live.latest[c.id], history: live.history[c.id] ?? []) }
                 }
                 .opacity(live.connected ? 1 : 0.4)
                 phoneCard
@@ -180,7 +180,7 @@ struct GaugeTile: View {
             HStack {
                 Text(channel.name).font(.caption.bold()).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                Text("D\(channel.id)").font(.system(size: 9, design: .monospaced)).foregroundStyle(.tertiary)
+                Text(verbatim: "D\(channel.id)").font(.system(size: 9, design: .monospaced)).foregroundStyle(.tertiary)
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value.map { fmtLive($0) } ?? "—")

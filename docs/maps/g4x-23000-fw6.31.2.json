@@ -1,0 +1,777 @@
+{
+ "ecu": "Link G4X Xtreme plug-in family, Link ID 23000",
+ "firmware": "6.31.2",
+ "bootcode": "6.28.1",
+ "source": "Two USB captures of PCLink 7.8.2 (2026-11-26) + tune file; see docs/G4X-PROTOCOL.md",
+ "notes": [
+  "Addresses are offsets in the calibration memory read with 0x00 and written with 0x02.",
+  "Values are big-endian raw integers: display = raw x Multi + Offset (from the tune file).",
+  "Signedness of tables with only positive values is not proven by the data (u16 vs s16).",
+  "Only settings with a single possible location are listed. Do not write anything not in this file,",
+  "and check the bytes at the address match the setting's current value before every write."
+ ],
+ "settings": [
+  {
+   "dataId": 2401,
+   "name": "FiringOrder Table",
+   "address": "0x000B",
+   "bytes": 12,
+   "element": "s8",
+   "count": 12,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 2378,
+   "name": "Custom TDC Points",
+   "address": "0x0017",
+   "bytes": 24,
+   "element": "u16",
+   "count": 12,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "PCLink wrote inside this range"
+   ]
+  },
+  {
+   "dataId": 3844,
+   "name": "Y-Axis GP Table 9",
+   "address": "0x1E39",
+   "bytes": 2,
+   "element": "u16",
+   "count": 1,
+   "evidence": [
+    "unique value match after restore"
+   ]
+  },
+  {
+   "dataId": 2365,
+   "name": "FuelTable1",
+   "address": "0x911B",
+   "bytes": 880,
+   "element": "u16",
+   "count": 440,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 2367,
+   "name": "Fuel Table2",
+   "address": "0x9537",
+   "bytes": 880,
+   "element": "s16",
+   "count": 440,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 3860,
+   "name": "G4 Table  Warmup Enrichment",
+   "address": "0x9953",
+   "bytes": 280,
+   "element": "s16",
+   "count": 140,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "PCLink wrote inside this range"
+   ]
+  },
+  {
+   "dataId": 3865,
+   "name": "IAT Correction Table",
+   "address": "0x9ACF",
+   "bytes": 140,
+   "element": "u8",
+   "count": 140,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 2987,
+   "name": "Injector Dead Time - Prim",
+   "address": "0x9C0F",
+   "bytes": 32,
+   "element": "u16",
+   "count": 16,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 3890,
+   "name": "Lambda Target Table",
+   "address": "0x9C71",
+   "bytes": 280,
+   "element": "s16",
+   "count": 140,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 2872,
+   "name": "2D Crank Enrichment Table",
+   "address": "0x9DED",
+   "bytes": 36,
+   "element": "u16",
+   "count": 18,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "PCLink wrote inside this range"
+   ]
+  },
+  {
+   "dataId": 2869,
+   "name": "Crank Enrichment Hold Time",
+   "address": "0x9E11",
+   "bytes": 18,
+   "element": "u8",
+   "count": 18,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "PCLink wrote inside this range"
+   ]
+  },
+  {
+   "dataId": 2873,
+   "name": "Post Start Enrichment Table",
+   "address": "0x9E23",
+   "bytes": 36,
+   "element": "u16",
+   "count": 18,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 2870,
+   "name": "Post Start Hold Time(s) G4",
+   "address": "0x9E47",
+   "bytes": 18,
+   "element": "u8",
+   "count": 18,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "PCLink wrote inside this range"
+   ]
+  },
+  {
+   "dataId": 2871,
+   "name": "Post Start Decay Time(s) G4",
+   "address": "0x9E59",
+   "bytes": 18,
+   "element": "u8",
+   "count": 18,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 3035,
+   "name": "Accel Cold Trim",
+   "address": "0x9E83",
+   "bytes": 12,
+   "element": "s8",
+   "count": 12,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 2477,
+   "name": "CLL Rate",
+   "address": "0xA1C6",
+   "bytes": 10,
+   "element": "s8",
+   "count": 10,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 2478,
+   "name": "CLL Gain ",
+   "address": "0xA1D0",
+   "bytes": 12,
+   "element": "u16",
+   "count": 6,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 3011,
+   "name": "Overrun Fuel Cut De-Activation RPM G4",
+   "address": "0xA1DD",
+   "bytes": 18,
+   "element": "s8",
+   "count": 18,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 2988,
+   "name": "Staged Inj Tertiary Injector Deadtime Table",
+   "address": "0xA243",
+   "bytes": 32,
+   "element": "s16",
+   "count": 16,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 3738,
+   "name": "Multi Fuel Stoich Ratio",
+   "address": "0xA314",
+   "bytes": 2,
+   "element": "u16",
+   "count": 1,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 4200,
+   "name": "Injection Pin Reallocation Table",
+   "address": "0xA355",
+   "bytes": 16,
+   "element": "u8",
+   "count": 16,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 2366,
+   "name": "IgnTable1",
+   "address": "0xA379",
+   "bytes": 880,
+   "element": "s16",
+   "count": 440,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "PCLink wrote inside this range"
+   ]
+  },
+  {
+   "dataId": 2368,
+   "name": "Ignition Table2",
+   "address": "0xA795",
+   "bytes": 880,
+   "element": "s16",
+   "count": 440,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 1499,
+   "name": "Ignition Table 2 Y Axis Parameter",
+   "address": "0xABAF",
+   "bytes": 2,
+   "element": "s16",
+   "count": 1,
+   "evidence": [
+    "unique value match after restore"
+   ]
+  },
+  {
+   "dataId": 3870,
+   "name": "G4 Table Dwell",
+   "address": "0xABB1",
+   "bytes": 140,
+   "element": "s8",
+   "count": 140,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 1398,
+   "name": "IAT Ign Trim 2D Table",
+   "address": "0xACED",
+   "bytes": 18,
+   "element": "u8",
+   "count": 18,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 1397,
+   "name": "ECT Ign Trim 2D Table",
+   "address": "0xACFF",
+   "bytes": 24,
+   "element": "s8",
+   "count": 24,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 776,
+   "name": "MAP Fault Code Value",
+   "address": "0xB43D",
+   "bytes": 2,
+   "element": "s16",
+   "count": 1,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 2120,
+   "name": "Shift RPM Table",
+   "address": "0xBEAF",
+   "bytes": 18,
+   "element": "u16",
+   "count": 9,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 2121,
+   "name": "Shift Control Range Table",
+   "address": "0xBEC3",
+   "bytes": 9,
+   "element": "u8",
+   "count": 9,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 3450,
+   "name": "Speedo Out Offset",
+   "address": "0xBF8A",
+   "bytes": 2,
+   "element": "s16",
+   "count": 1,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 1288,
+   "name": "E-Throttle 1 Min Clamp",
+   "address": "0xC1B8",
+   "bytes": 2,
+   "element": "s16",
+   "count": 1,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 3523,
+   "name": "Trigger Offset",
+   "address": "0xC2F5",
+   "bytes": 2,
+   "element": "s16",
+   "count": 1,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 3517,
+   "name": "Trigger 1 Arming Threshold",
+   "address": "0xC306",
+   "bytes": 8,
+   "element": "u8",
+   "count": 8,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 3518,
+   "name": "Trigger 2 Arming Threshold",
+   "address": "0xC316",
+   "bytes": 8,
+   "element": "u8",
+   "count": 8,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 1802,
+   "name": "Boost IAT WG Trim Table",
+   "address": "0xC322",
+   "bytes": 18,
+   "element": "s8",
+   "count": 18,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 1803,
+   "name": "Boost ECT WG Trim Table",
+   "address": "0xC334",
+   "bytes": 24,
+   "element": "s8",
+   "count": 24,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 1827,
+   "name": "Gear WG Comp",
+   "address": "0xC34C",
+   "bytes": 9,
+   "element": "s8",
+   "count": 9,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 1240,
+   "name": "VVT Exhaust Retard Cam Tolerance",
+   "address": "0xC51C",
+   "bytes": 2,
+   "element": "s16",
+   "count": 1,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 2592,
+   "name": "Gear Ratio Table",
+   "address": "0xC57C",
+   "bytes": 16,
+   "element": "u16",
+   "count": 8,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "PCLink wrote inside this range"
+   ]
+  },
+  {
+   "dataId": 1347,
+   "name": "ISC AirCon Offset",
+   "address": "0xC5D7",
+   "bytes": 12,
+   "element": "u16",
+   "count": 6,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 1348,
+   "name": "ISC Startup Step",
+   "address": "0xC5E3",
+   "bytes": 12,
+   "element": "s16",
+   "count": 6,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 3515,
+   "name": "Ign Idle Target",
+   "address": "0xC61E",
+   "bytes": 2,
+   "element": "s16",
+   "count": 1,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 1125,
+   "name": "CAN Custom Streams",
+   "address": "0xC708",
+   "bytes": 1000,
+   "element": "u8",
+   "count": 1000,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 1717,
+   "name": "G4S Logged Parameters",
+   "address": "0xCB37",
+   "bytes": 500,
+   "element": "s16",
+   "count": 250,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 1718,
+   "name": "G4S Logged Rates",
+   "address": "0xCD2B",
+   "bytes": 250,
+   "element": "s8",
+   "count": 250,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 4537,
+   "name": "Automatic Control Max DownShift RPM",
+   "address": "0xD10E",
+   "bytes": 5,
+   "element": "s8",
+   "count": 5,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 4229,
+   "name": "Automatic Control UpShift Table 2",
+   "address": "0xD277",
+   "bytes": 110,
+   "element": "s16",
+   "count": 55,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 4233,
+   "name": "Automatic Control DownShift Table 2",
+   "address": "0xD2E5",
+   "bytes": 110,
+   "element": "u16",
+   "count": 55,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 4524,
+   "name": "Automatic Control Torque Converter Min Speed",
+   "address": "0xD547",
+   "bytes": 24,
+   "element": "u16",
+   "count": 12,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 4552,
+   "name": "Automatic Control Torque Reduction Delay",
+   "address": "0xD5B7",
+   "bytes": 14,
+   "element": "s8",
+   "count": 14,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 4553,
+   "name": "Automatic Control Torque Reduction Max Torque",
+   "address": "0xD5C5",
+   "bytes": 28,
+   "element": "u16",
+   "count": 14,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 4538,
+   "name": "Automatic Control Shifting Max Duration",
+   "address": "0xD651",
+   "bytes": 14,
+   "element": "s8",
+   "count": 14,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 4755,
+   "name": "Automatic Limit Cut Table",
+   "address": "0xD666",
+   "bytes": 13,
+   "element": "u8",
+   "count": 13,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test"
+   ]
+  },
+  {
+   "dataId": 4020,
+   "name": "Nitrous Control Stage Min RPM table",
+   "address": "0xD68D",
+   "bytes": 8,
+   "element": "s16",
+   "count": 4,
+   "evidence": [
+    "unique value match after restore"
+   ]
+  },
+  {
+   "dataId": 4021,
+   "name": "Nitrous Control Stage Max RPM table",
+   "address": "0xD695",
+   "bytes": 8,
+   "element": "s16",
+   "count": 4,
+   "evidence": [
+    "unique value match after restore"
+   ]
+  },
+  {
+   "dataId": 4023,
+   "name": "Nitrous Control Stage Max MAP table",
+   "address": "0xD6A5",
+   "bytes": 8,
+   "element": "u16",
+   "count": 4,
+   "evidence": [
+    "unique value match after restore"
+   ]
+  },
+  {
+   "dataId": 4024,
+   "name": "Nitrous Control Stage Min TPS table",
+   "address": "0xD6AD",
+   "bytes": 4,
+   "element": "u8",
+   "count": 4,
+   "evidence": [
+    "unique value match after restore"
+   ]
+  },
+  {
+   "dataId": 4205,
+   "name": "Nitrous Control Stage Max Gear table",
+   "address": "0xD6B5",
+   "bytes": 4,
+   "element": "u8",
+   "count": 4,
+   "evidence": [
+    "unique value match after restore"
+   ]
+  },
+  {
+   "dataId": 4025,
+   "name": "Nitrous Control Stage Race Time table",
+   "address": "0xD6BD",
+   "bytes": 8,
+   "element": "u16",
+   "count": 4,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "PCLink wrote inside this range"
+   ]
+  },
+  {
+   "dataId": 4026,
+   "name": "Nitrous Control Stage Lambda Trim table",
+   "address": "0xD6C5",
+   "bytes": 4,
+   "element": "s8",
+   "count": 4,
+   "evidence": [
+    "unique value match after restore",
+    "whole setting written by PCLink at this address"
+   ]
+  },
+  {
+   "dataId": 4373,
+   "name": "CAN Keypad 1 Racepad Center LEDS Table",
+   "address": "0xDA62",
+   "bytes": 13,
+   "element": "s8",
+   "count": 13,
+   "evidence": [
+    "unique value match after restore",
+    "unique value match before test",
+    "PCLink wrote inside this range"
+   ]
+  }
+ ]
+}

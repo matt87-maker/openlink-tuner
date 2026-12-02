@@ -217,7 +217,70 @@ import Foundation
         let same = a.filter { $0.value.weight >= 5 }.allSatisfy { k, v in b[k].map { abs($0.percent - v.percent) < 0.3 } ?? false }
         expect(reread.time.count == log.time.count && same, "same result from a semicolon / ms / comma-decimal export")
 
-        // 6. Saved tune keeps the corrections.
+        // 6. Boost, warm-up, tip-in and idle, on the fuel-corrected tune (the order a tuner works in).
+        let later = analyse(tune).0
+        if topLoad > 30 {
+        expect(later.digest.contains("### Boost control") && later.warnings.contains { $0.hasPrefix("BOOST OVERSHOOT") },
+               "boost overshoot around 5000 RPM found: " + (later.warnings.first { $0.hasPrefix("BOOST") } ?? "none"))
+        var absSim = sim; absSim.options.boostTargetAbsolute = true
+        let absolute = LogAnalysis(logs: [("abs.csv", absSim.run(tune: tune, catalog: catalog))], tune: tune, catalog: catalog)
+        expect(absolute.digest.contains("absolute MAP") && absolute.warnings.contains { $0.hasPrefix("BOOST OVERSHOOT") }, "boost target logged as absolute kPa is understood")
+        } else { print("   (no boost on this tune; boost checks skipped)") }
+        var fake = LogAnalysis(logs: [], tune: tune, catalog: catalog)
+        fake.boostDuty[sim.fuelID] = [[0, 0]: .init(percent: 2.5, weight: 9, measured: 0, target: 10, trim: 0)]
+        let duty = CopilotPlanner(tune: tune, catalog: catalog, analysis: fake).plan(CopilotChange(id: sim.fuelID, op: "boost_correct"))
+        expect(duty.edits.count == 1 && abs(duty.edits[0].new - duty.edits[0].old - 2.5) < 0.051, "boost_correct adds the duty change to its cell")
+
+        if let wt = sim.warmupTable, let warm = later.warmup[wt.id] {
+            let cellsW = Set(warm.keys)
+            func warmErr(_ t: TuneFile) -> Double {
+                let p = t.parameter(wt.id)!
+                let e = cellsW.map { k in ((100 + p.rows[k[0]][k[1]]) / (100 + sim.warmupTruth(sim.originalWarmup!.rows[k[0]][k[1]])) - 1) * 100 }
+                return sqrt(e.map { $0 * $0 }.reduce(0, +) / Double(max(e.count, 1)))
+            }
+            let w0 = warmErr(tune)
+            let plan = CopilotPlanner(tune: tune, catalog: catalog, analysis: later).plan(CopilotChange(id: wt.id, op: "warmup_correct"))
+            if plan.problem == nil { apply(plan, to: tune) }
+            let w1 = warmErr(tune)
+            expect(w1 < w0 * 0.5, String(format: "warm-up enrichment corrected toward what the engine needs (%.1f%% → %.1f%% over %d cells)", w0, w1, cellsW.count))
+            // Same on the original tune, before the warm fuel table was corrected.
+            let raw = copy(start)
+            let rawAnalysis = LogAnalysis(logs: [("raw.csv", log)], tune: raw, catalog: catalog)
+            let rawPlan = CopilotPlanner(tune: raw, catalog: catalog, analysis: rawAnalysis).plan(CopilotChange(id: wt.id, op: "warmup_correct"))
+            expect(rawPlan.problem != nil || rawPlan.edits.allSatisfy { $0.new >= 0 || $0.old < 0 }, "warm-up enrichment never pushed below zero")
+            if rawPlan.problem == nil { apply(rawPlan, to: raw) }
+            let rawErr = warmErr(raw)
+            expect(rawErr < w0 * 0.6, String(format: "warm-up correction works before the fuel table is fixed too (%.1f%% → %.1f%%)", w0, rawErr))
+        } else { expect(sim.warmupTable == nil, "warm-up corrections found") }
+
+        let accelTables = LogAnalysis.helperTables(tune, catalog).accel
+        if let at = accelTables.first(where: { ($0.x.source + $0.x.unit).lowercased().contains("rpm") }) {
+            let map = later.accel[at.id] ?? [:]
+            let lean = map.filter { $0.value.percent > 0 }.keys.map { at.x.values[$0[1]] }
+            expect(lean.contains { abs($0 - 2500) <= 500 }, "lean tip-ins found at the 2500 RPM throttle stabs (columns: \(lean.map { Int($0) }))")
+            let plan = CopilotPlanner(tune: tune, catalog: catalog, analysis: later).plan(CopilotChange(id: at.id, op: "accel_correct"))
+            expect(plan.problem == nil && plan.edits.allSatisfy { $0.new > $0.old }, "accel_correct raises enrichment in lean columns (\(plan.summary))")
+        }
+        expect(later.warnings.contains { $0.hasPrefix("IDLE HUNTING") } && later.digest.contains("### Idle"), "idle hunting found: " + (later.warnings.first { $0.hasPrefix("IDLE") } ?? "none"))
+        var calm = sim; calm.options.idleHunt = 10
+        expect(!LogAnalysis(logs: [("calm.csv", calm.run(tune: tune, catalog: catalog))], tune: tune, catalog: catalog).warnings.contains { $0.hasPrefix("IDLE") }, "steady idle isn't flagged")
+
+        // 7. This app's own recordings (its column names, incl. the auto-tune channels) give the same answers.
+        let recorder: [String: String] = [
+            "Engine Speed (RPM)": "Engine Speed [RPM] (D1000)", "MAP (kPa)": "MAP [kPa] (D1001)", "MGP (kPa)": "MGP [kPa] (D1091)",
+            "Barometric Pressure (kPa)": "Baro [kPa] (D1051)", "TP (Main) (%)": "Throttle [%] (D1078)", "Lambda 1": "Lambda 1 [λ] (D3040)",
+            "Lambda 1 Target": "Lambda Target [λ] (D2936)", "CLL Fuel Corr (%)": "Closed Loop Lambda Fuel Corr [%] (D2392)",
+            "ECT (°C)": "Coolant Temp [°C] (D1004)", "IAT (°C)": "Intake Air Temp [°C] (D1011)", "Knock Count Cyl 1": "Knock Count Global [] (D1099)",
+            "Knock Retard (°)": "Knock Level Global [] (D1094)", "Inj Duty Cycle (%)": "Injector Duty [%] (D1007)", "Ignition Angle (°)": "Ignition Angle [°] (D1064)",
+            "Boost Target (kPa)": "Boost Target [kPa] (D1317)", "Wastegate Duty (%)": "Wastegate Duty [%] (D1316)",
+            "Idle Target (RPM)": "Idle Target [RPM] (D1305)", "Idle Position (%)": "Idle Position [%] (D1306)"]
+        let own = LogTable(columns: log.columns.map { recorder[$0] ?? $0 }, time: log.time, data: log.data)
+        let ownAnalysis = LogAnalysis(logs: [("Log 2026-11-26.csv", own)], tune: start, catalog: catalog)
+        let ownSame = (first.corrections[sim.fuelID] ?? [:]).allSatisfy { k, v in ownAnalysis.corrections[sim.fuelID]?[k].map { abs($0.percent - v.percent) < 0.01 } ?? false }
+        expect(ownSame && ownAnalysis.digest.contains("Closed-loop lambda trim was active") && (ownAnalysis.knock[sim.ignID ?? -1]?.count ?? 0) == (first.knock[sim.ignID ?? -1]?.count ?? 0),
+               "this app's recordings (new channel names) give the same fuel and knock results")
+
+        // 8. Saved tune keeps the corrections.
         let reopened = try! TuneFile(encrypted: tune.encryptedData())
         expect(reopened.parameter(sim.fuelID)!.rows == tune.parameter(sim.fuelID)!.rows, "corrected tune saves and reopens unchanged")
     }

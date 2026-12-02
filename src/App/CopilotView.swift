@@ -134,7 +134,8 @@ final class CopilotStore: ObservableObject {
                 for round in 0..<3 {
                     let context = TuneContext.build(tune: app.tune, catalog: app.catalog, fileName: app.fileName, focusID: app.selectedId,
                                                     mainTables: app.mainTables, extraTables: extra, blocked: blocked,
-                                                    logs: analysis, live: liveText, modified: app.modifiedIds)
+                                                    logs: analysis, live: liveText, modified: app.modifiedIds,
+                                                    history: app.tune == nil ? nil : TuneVersions.summary(app.versionKey))
                     let raw = try await CopilotClient.reply(provider: provider, model: modelName,
                                                             instructions: CopilotPrompt.instructions + "\n\n" + context,
                                                             messages: history) { [weak self] partial in
@@ -221,6 +222,7 @@ final class CopilotStore: ObservableObject {
         }
         let what = plan.isScalar ? plan.name : "\(plan.name), \(plan.edits.count) cells"
         app.apply(plan.parameterID, changes, label: (revert ? "Reverted " : "Applied ") + what + " · ⌘Z to undo")
+        app.saveVersion(note: (revert ? "Copilot: reverted " : "Copilot: ") + what + (plan.why.isEmpty || revert ? "" : " — " + plan.why))
         save()
     }
 }
